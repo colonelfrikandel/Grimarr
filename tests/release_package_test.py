@@ -29,6 +29,18 @@ class Packaging(unittest.TestCase):
     def test_complete_fixture_verifies(self):
         self.assertEqual(tool.verify(self.bundle)['revision'], 'a' * 40)
 
+    def test_moved_documentation_is_shipped_with_working_offline_links(self):
+        source = self.root / 'docs-source'; source.mkdir()
+        for name in tool.DOCUMENTATION:
+            path = source / name; path.parent.mkdir(parents=True, exist_ok=True); path.write_text('# Guide\n')
+        (source / 'docs/releases.md').write_text('Read [install](installation.md), [backup](backup-and-restore.md) and [security](../SECURITY.md).')
+        output = self.root / 'offline'; output.mkdir(); tool.package_documentation(source, output)
+        import re
+        for target in re.findall(r'\]\(([^)]+)\)', (output / 'RELEASE.md').read_text()):
+            self.assertTrue((output / target).is_file(), target)
+        self.assertTrue((output / 'PASSWORDS.md').exists())
+        self.assertFalse((source / 'RELEASE.md').exists())
+
     def test_tampered_missing_and_extra_files_rejected(self):
         path = self.bundle / 'LICENSE'; path.write_text('changed')
         with self.assertRaises(ValueError): tool.verify(self.bundle)

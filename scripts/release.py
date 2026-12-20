@@ -13,7 +13,16 @@ import tarfile
 import tempfile
 
 SCANNER = 'aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36'
-ROOTS = {'.github', '.dockerignore', '.env.example', '.gitignore', 'BACKUP_AND_RESTORE.md', 'CHANGELOG.md', 'Dockerfile', 'LICENSE', 'PASSWORDS.md', 'README.md', 'RELEASE.md', 'RELEASE_STATUS.md', 'SECURITY.md', 'THIRD_PARTY_NOTICES.md', 'UPDATE_AND_TEST.md', 'VERSION', 'compose.yml', 'frontend', 'scripts', 'src', 'tests'}
+ROOTS = {'.github', '.dockerignore', '.env.example', '.gitignore', 'CHANGELOG.md', 'Dockerfile', 'LICENSE', 'README.md', 'SECURITY.md', 'THIRD_PARTY_NOTICES.md', 'VERSION', 'compose.yml', 'docs', 'frontend', 'scripts', 'src', 'tests'}
+DOCUMENTATION = {
+    'LICENSE': 'LICENSE', 'THIRD_PARTY_NOTICES.md': 'THIRD_PARTY_NOTICES.md',
+    'CHANGELOG.md': 'CHANGELOG.md', 'SECURITY.md': 'SECURITY.md',
+    'docs/releases.md': 'RELEASE.md', 'docs/passwords.md': 'PASSWORDS.md',
+    'docs/installation.md': 'INSTALL.md', 'docs/configuration.md': 'CONFIGURATION.md',
+    'docs/usage.md': 'USAGE.md', 'docs/troubleshooting.md': 'TROUBLESHOOTING.md',
+    'docs/maintenance.md': 'MAINTENANCE.md', 'docs/backup-and-restore.md': 'BACKUP_AND_RESTORE.md',
+    'docs/development.md': 'DEVELOPMENT.md', 'docs/release-status.md': 'RELEASE_STATUS.md',
+}
 FORBIDDEN = {'.git', '.tools', '.env', 'config', 'keys', 'node_modules', 'bin', 'obj', 'dist', 'wwwroot', 'artifacts', '__pycache__', 'test-results'}
 
 
@@ -64,6 +73,16 @@ def source_bundle(source, output, version, epoch):
                     archive.addfile(info, f)
             else:
                 archive.addfile(info)
+
+
+def package_documentation(source, output):
+    # Keep standalone downloaded guides usable after flattening the source docs tree.
+    for relative, filename in DOCUMENTATION.items():
+        text = (source / relative).read_text()
+        for original, packaged in DOCUMENTATION.items():
+            for reference in (original, PurePosixPath(original).name):
+                text = text.replace('../' + reference, packaged).replace(reference, packaged)
+        (output / filename).write_text(text)
 
 
 def verify(directory):
@@ -131,8 +150,7 @@ def build(args):
         subprocess.run([*scanner, 'convert', '--format', 'cyclonedx', '--output', '/report/sbom.cdx.json', '/report/vulnerabilities.json'], check=True)
         with raw_image.open('rb') as src, (artifacts / image_name).open('xb') as raw, gzip.GzipFile(filename='', mode='wb', fileobj=raw, mtime=0, compresslevel=1) as compressed:
             shutil.copyfileobj(src, compressed)
-        for name in ('LICENSE', 'THIRD_PARTY_NOTICES.md', 'CHANGELOG.md', 'RELEASE.md', 'PASSWORDS.md'):
-            shutil.copyfile(source / name, artifacts / name)
+        package_documentation(source, artifacts)
         compose = (source / 'compose.yml').read_text().replace('    build: .\n', '').replace('${GRIMARR_IMAGE:-grimarr:local}', '${GRIMARR_IMAGE:-' + image + '}')
         (artifacts / 'compose.release.yml').write_text(compose)
         (artifacts / 'release.env.example').write_text((source / '.env.example').read_text().replace('GRIMARR_IMAGE=grimarr:local', 'GRIMARR_IMAGE=' + image))

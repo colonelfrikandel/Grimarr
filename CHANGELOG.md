@@ -6,6 +6,7 @@
 - Build release images with fresh base images and without cached OS upgrade layers.
 - Record scan/advisory database timestamps and remaining fixable findings in the release manifest.
 - Audit every npm severity in CI/image builds and explicitly report the transitive NuGet audit.
+- Simplify the GitHub README, organize detailed guides under docs, remove obsolete update/milestone documents and keep packaged guides linked for offline use.
 
 ## 1.0.0-rc.2 — 2026-11-23
 
@@ -32,4 +33,4 @@ Back up the complete config, including encryption keys and session state, while 
 
 ### Known limits
 
-Only Linux/amd64 bind-mount deployments are included in this candidate's verified packaging matrix. Broader storage/version/platform coverage, public CI and off-host whole-system recovery remain outstanding. Runtime OS scans retain vendor-unfixed medium/low findings; consult the packaged report rather than treating the image as vulnerability-free. Hashes detect corruption and do not constitute a publisher signature. Torrent availability still depends on peers; audio validation does not verify an entire recording's identity or fully decode it. See README, SECURITY and RELEASE_STATUS for the complete scope.
+Only Linux/amd64 bind-mount deployments are included in this candidate's verified packaging matrix. Broader storage/version/platform coverage, public CI and off-host whole-system recovery remain outstanding. Runtime OS scans retain vendor-unfixed medium/low findings; consult the packaged report rather than treating the image as vulnerability-free. Hashes detect corruption and do not constitute a publisher signature. Torrent availability still depends on peers; audio validation does not verify an entire recording's identity or fully decode it. See README, SECURITY and [release status](docs/release-status.md) for the complete scope.
