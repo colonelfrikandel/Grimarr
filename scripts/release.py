@@ -123,6 +123,10 @@ def build(args):
         counts = {level: sum(v['Severity'] == level for v in vulnerabilities) for level in ('CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'UNKNOWN')}
         database = json.loads((cache / 'db/metadata.json').read_text())
         scan_metadata = {'scannerVersion': '0.77.0', 'reportCreatedAt': report.get('CreatedAt'), 'databaseUpdatedAt': database['UpdatedAt'], 'databaseDownloadedAt': database['DownloadedAt'], 'fixableFindings': sum(bool(v.get('FixedVersion')) for v in vulnerabilities)}
+        print('Image scan:', json.dumps({'counts': counts, 'embeddedSecrets': len(secrets), **scan_metadata}), flush=True)
+        for finding in vulnerabilities:
+            if finding['Severity'] in ('CRITICAL', 'HIGH'):
+                print('Release-blocking finding:', json.dumps({key: finding.get(key) for key in ('VulnerabilityID', 'PkgName', 'InstalledVersion', 'FixedVersion', 'Severity')}), flush=True)
         require(not counts['CRITICAL'] and not counts['HIGH'] and not secrets, 'Critical/high vulnerability or embedded-secret release gate failed.')
         subprocess.run([*scanner, 'convert', '--format', 'cyclonedx', '--output', '/report/sbom.cdx.json', '/report/vulnerabilities.json'], check=True)
         with raw_image.open('rb') as src, (artifacts / image_name).open('xb') as raw, gzip.GzipFile(filename='', mode='wb', fileobj=raw, mtime=0, compresslevel=1) as compressed:
