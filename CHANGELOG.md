@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0-rc.3 — 2026-12-20
+
+- Refresh the .NET/Ubuntu runtime and the pinned Trivy scanner against current security advisories.
+- Build release images with fresh base images and without cached OS upgrade layers.
+- Record scan/advisory database timestamps and remaining fixable findings in the release manifest.
+- Audit every npm severity in CI/image builds and explicitly report the transitive NuGet audit.
+
 ## 1.0.0-rc.2 — 2026-11-23
 
 - Removed password length/composition restrictions, including empty and whitespace passwords, without trimming or normalization.

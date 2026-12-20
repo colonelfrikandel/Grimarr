@@ -2,7 +2,7 @@ FROM node:24-alpine AS ui
 WORKDIR /ui
 COPY VERSION /VERSION
 COPY frontend/package*.json ./
-RUN npm ci --ignore-scripts && npm audit --audit-level=high
+RUN npm ci --ignore-scripts && npm audit --audit-level=low
 COPY frontend/ ./
 RUN npm run build
 

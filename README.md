@@ -2,7 +2,7 @@
 
 A self-hosted audiobook manager for Docker. Search for audiobooks through Prowlarr, download them with qBittorrent, and automatically import completed downloads into Audiobookshelf.
 
-**Version 1.0.0-rc.2 — release candidate.** Automated and isolated live-service checks cover the download/import and upgrade/restore paths. Broader beta/storage coverage and public release verification remain limited. See [release packaging and installation](RELEASE.md) for the versioned image, checksums, corresponding source and current release scope.
+**Version 1.0.0-rc.3 — release candidate.** Automated and isolated live-service checks cover the download/import and upgrade/restore paths. Broader beta/storage coverage and public release verification remain limited. See [release packaging and installation](RELEASE.md) for the versioned image, checksums, corresponding source and current release scope.
 
 ## Features
 

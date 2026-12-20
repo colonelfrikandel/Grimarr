@@ -1,6 +1,6 @@
 # Release packaging and installation
 
-Current version: **1.0.0-rc.2**, a release candidate for Linux/amd64 Docker hosts. A tested private package on the operator's server is distinct from a public GitHub Release or registry publication. No `latest` image alias is used. Image tags include both version and source revision; `release.json` records the exact image ID.
+Current version: **1.0.0-rc.3**, a release candidate for Linux/amd64 Docker hosts. A tested private package on the operator's server is distinct from a public GitHub Release or registry publication. No `latest` image alias is used. Image tags include both version and source revision; `release.json` records the exact image ID.
 
 ## Delivered files
 
@@ -47,6 +47,8 @@ python3 tests/release_smoke.py --directory artifacts/release
 ```
 
 The builder validates source exclusions/version agreement, builds with source/version labels, exports the image, scans it with a pinned scanner without a Docker socket/config mount, generates the inventory and checksums, and publishes into a **new** output directory. Critical/high findings or embedded secrets block packaging. Medium/low findings are retained transparently in the report. The input revision is supplied by the trusted Git checkout; checksum metadata is not an independent signed provenance attestation.
+
+Release builds pull the current .NET 10 base and disable Docker build caching so OS upgrades are applied again. The manifest records scanner/report/advisory-database timestamps and the number of findings with available fixes. Recheck these feeds during maintenance; an old clean report is not evidence that an image remains clean today.
 
 The smoke test removes only an unused candidate image tag and loads its compressed archive to verify the identical image ID. It refuses to do this while a container uses the candidate. Do this before installation/deployment. Run the complete backend/integration/browser suites and `tests/installation.py --image IMAGE --previous-image PREVIOUS --compose-file artifacts/release/compose.release.yml` as well. The CI workflow builds and uploads these artifacts only after its checks; it does not push images, tags or GitHub Releases. GitHub artifact retention is temporary, so copy approved release artifacts to durable storage.
 
