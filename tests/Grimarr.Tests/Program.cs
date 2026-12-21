@@ -129,9 +129,14 @@ try
     Check("Removal retains activity history",reopened.Activities().Any(a=>a.BookId==removable.Id && a.Message=="Removed from Grimarr"));
     reopened.Save(removable); Check("Removed book can be added again",reopened.Books().Any(b=>b.Id==removable.Id)); reopened.Remove(removable);
     Check("Queued book without torrent can be removed",(removable with { Status="queued", SelectedRelease=release }).CanRemove);
-    Throws("Queued torrent identity prevents removal",()=>reopened.Remove(removable with { Status="queued", TorrentHash=new string('a',40) }));
-    Throws("Downloading book cannot be removed",()=>reopened.Remove(removable with { Status="downloading" }));
-    Throws("Imported book cannot be removed",()=>reopened.Remove(removable with { ImportedPath="/data/audiobooks/fixture" }));
+    Check("Queued torrent identity prevents choosing another release",!(removable with { Status="queued", TorrentHash=new string('a',40) }).CanSelectUnsubmitted);
+    foreach(var stage in new[]{"queued","downloading","download-failed","import-pending","import-failed","scan-pending","indexing","library-review","available"})
+    {
+        var tracked=removable with { Status=stage, TorrentHash=new string('a',40), ImportedPath="/data/audiobooks/fixture" };
+        reopened.Save(tracked);
+        reopened.Remove(tracked);
+        Check($"Removal works in {stage} and retains other records",tracked.CanRemove && reopened.Books().Count==1);
+    }
     Check("Encrypted secrets survive store restart",reopened.Settings().Prowlarr.ApiKey=="fixture-secret");
     Check("Encrypted download URLs survive restart",reopened.Books().Single().SelectedRelease!.DownloadUrl!.Contains("private-download-key"));
     using(var db=new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(root,"grimarr.db")}")) {db.Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT json FROM settings";Check("API secret not stored in plaintext",!((string)cmd.ExecuteScalar()!).Contains("fixture-secret"));}

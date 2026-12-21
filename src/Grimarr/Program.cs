@@ -181,12 +181,21 @@ api.MapPost("/books", async (BookInput input, Store store, Workflow workflow, Ap
     }
     finally { workflow.Gate.Release(); }
 });
-api.MapDelete("/books/{id}", async (string id, Store store, Workflow workflow, CancellationToken ct) => {
+api.MapDelete("/books/{id}", async (string id, bool? deleteFromAudiobookshelf, Store store, Workflow workflow, Integrations integrations, CancellationToken ct) => {
     await workflow.Gate.WaitAsync(ct);
     try {
         var book = store.Books().FirstOrDefault(b => b.Id == id);
         if (book == null) return Results.NotFound();
-        if (!book.CanRemove) return Results.Conflict(new { error = "This book has started downloading or importing. Pause monitoring instead." });
+        if (deleteFromAudiobookshelf == true)
+        {
+            if (string.IsNullOrEmpty(book.AudiobookshelfItemId) || string.IsNullOrEmpty(book.VerifiedLibraryId))
+                return Results.Conflict(new { error = "This book has no confirmed Audiobookshelf item to delete." });
+            if (store.Books().Any(other => other.Id != book.Id && other.AudiobookshelfItemId == book.AudiobookshelfItemId))
+                return Results.Conflict(new { error = "Another Grimarr entry references this Audiobookshelf item. Remove that entry first." });
+            // Hold the workflow gate for the external operation and keep the entry on failure.
+            await integrations.DeleteLibraryItem(store.Settings(), book, ct);
+            store.Log(book, "Confirmed Audiobookshelf item removed");
+        }
         store.Remove(book);
         return Results.NoContent();
     }

@@ -71,7 +71,8 @@ try {
   await page.getByText('Added and monitored for automatic download').waitFor();
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: /The Hobbit.*Monitored/ }).click();
-  await page.getByRole('button', { name: 'Remove book', exact: true }).click();
+  await page.getByRole('button', { name: 'Delete book', exact: true }).click();
+  await page.getByRole('button', { name: 'Delete from Grimarr', exact: true }).click();
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
   await page.waitForFunction(async () => (await (await fetch('/api/books')).json()).length === 0);
   await page.reload();
@@ -251,7 +252,21 @@ try {
   await page.getByRole('button',{name:'Close dialog'}).click();libraryFixture={...libraryFixture,status:'indexing',message:'Files imported; scan requested. Waiting for confirmation.'};await page.reload();
   await page.getByRole('button',{name:/Existing fixture.*Waiting for indexing/}).click();await page.getByRole('button',{name:'Check indexing again',exact:true}).waitFor();assert.equal(await page.getByRole('link',{name:'Open Audiobookshelf',exact:true}).count(),0);
   await page.getByRole('heading',{name:'Review indexed audiobook',exact:true}).waitFor();await page.getByRole('button',{name:'Confirm this indexed audiobook',exact:true}).click();await page.getByRole('heading',{name:'Review indexed audiobook',exact:true}).waitFor({state:'hidden'});assert.deepEqual(libraryActions.at(-1),{action:'confirm-indexed',itemId:'existing-item'});
-  await page.getByRole('button',{name:'Close dialog'}).click();await page.unroute('**/api/books',libraryListRoute);await page.unroute('**/api/books/library-ui/library-review',libraryReviewRoute);
+  libraryFixture={...libraryFixture,status:'available',audiobookshelfItemId:'existing-item',verifiedLibraryId:'fixture'};
+  await page.getByRole('button',{name:'Close dialog'}).click();await page.reload();
+  await page.getByRole('button',{name:/Existing fixture.*On your shelf/}).click();
+  await page.getByRole('button',{name:'Delete book',exact:true}).click();
+  const confirmation=page.getByRole('region',{name:'Confirm book deletion'});
+  const deleteAbs=confirmation.getByRole('checkbox',{name:/Also delete from Audiobookshelf/});
+  assert(!(await deleteAbs.isChecked()));
+  await deleteAbs.check();await confirmation.getByRole('button',{name:'Delete from both'}).waitFor();
+  await page.setViewportSize({width:390,height:844});await confirmation.scrollIntoViewIfNeeded();assert(!(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)));await page.screenshot({path:'test-results/delete-book-mobile.png',fullPage:true});
+  await confirmation.getByRole('button',{name:'Cancel'}).click();
+  await page.getByRole('button',{name:'Delete book',exact:true}).click();assert(!(await deleteAbs.isChecked()));
+  let deletionUrl='';await page.route('**/api/books/library-ui?*',route=>{deletionUrl=route.request().url();assert.equal(route.request().method(),'DELETE');return route.fulfill({status:204});});
+  await deleteAbs.check();await confirmation.getByRole('button',{name:'Delete from both'}).click();await page.getByRole('dialog').waitFor({state:'hidden'});assert.equal(new URL(deletionUrl).searchParams.get('deleteFromAudiobookshelf'),'true');
+  await page.unroute('**/api/books/library-ui?*');
+  await page.unroute('**/api/books',libraryListRoute);await page.unroute('**/api/books/library-ui/library-review',libraryReviewRoute);
   console.log('PASS: Existing-library warnings show uncertain matches, explicit use/override/recheck actions, mobile layout, and indexing remains visibly unconfirmed.');
   let fixture={id:'recovery-ui',title:'Recovery fixture',author:'Test Author',cover:'',status:'download-failed',suspended:false,canRemove:false,progress:0.2,
     message:'Torrent is missing from qBittorrent.',preferences:stored.defaults,selectedRelease:{title:'Failed release'},

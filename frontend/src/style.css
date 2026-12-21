@@ -1471,3 +1471,12 @@ main { margin-left: 230px; padding-top: 64px; background: transparent; }
 .diagnostics-stats dd { margin: 4px 0 0; overflow-wrap: anywhere; font-weight: 600; }
 .diagnostics-warning { color: #e7c68e; }
 .success-message { color: #b8d7a4; }
+.delete-confirmation { margin: 16px 0; padding: 16px; border: 1px solid #784c50; border-radius: 12px; background: #211a22; }
+.delete-confirmation h3 { margin-top: 0; color: #f0b4b6; }
+.delete-confirmation p { line-height: 1.5; }
+.delete-confirmation .check-row { display: flex; align-items: flex-start; gap: 10px; margin: 12px 0; cursor: pointer; }
+.delete-confirmation .check-row input { flex: 0 0 auto; margin-top: 3px; }
+.delete-confirmation .check-row small { display: block; margin-top: 4px; }
+.delete-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 14px; border: 1px solid #d88b90; border-radius: 7px; color: #fff; background: #813d46; cursor: pointer; }
+.delete-button:hover { background: #9c4954; }
+.delete-button:disabled { opacity: .6; cursor: wait; }

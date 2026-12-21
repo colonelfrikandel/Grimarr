@@ -117,7 +117,7 @@ public sealed class Workflow(Store store, Integrations integrations, Importer im
     public async Task<List<Book>> Select(Book book, string[] ids, CancellationToken ct)
     {
         var keepOriginal = book.Status == "available";
-        if (!keepOriginal && (book.Status != "wanted" || !book.CanRemove)) throw new InvalidOperationException("This book is already downloading. Wait for it to finish before choosing more releases.");
+        if (!keepOriginal && (book.Status != "wanted" || !book.CanSelectUnsubmitted)) throw new InvalidOperationException("This book is already downloading. Wait for it to finish before choosing more releases.");
         if (ids.Length is < 1 or > 10 || ids.Distinct().Count() != ids.Length) throw new InvalidOperationException("Select between one and ten different releases.");
         var releases = new List<Release>();
         foreach (var id in ids)

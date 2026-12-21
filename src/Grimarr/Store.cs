@@ -57,7 +57,6 @@ public sealed class Store
     public void Log(Book book, string message) => Write("INSERT INTO activity(at,bookId,title,message) VALUES ($at,$id,$title,$message)", ("$at", DateTimeOffset.UtcNow.ToString("O")), ("$id", book.Id), ("$title", book.Title), ("$message", message));
     public void Remove(Book book)
     {
-        if (!book.CanRemove) throw new InvalidOperationException("Only books that have not started downloading can be removed.");
         Write("DELETE FROM books WHERE id=$id", ("$id", book.Id));
         Log(book, "Removed from Grimarr");
     }

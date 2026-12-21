@@ -934,6 +934,8 @@ function BookModal({
     [busy, setBusy] = useState(false),
     [prefs, setPrefs] = useState(book.preferences),
     [chosen, setChosen] = useState<string[]>([]),
+    [confirmDelete, setConfirmDelete] = useState(false),
+    [deleteFromAudiobookshelf, setDeleteFromAudiobookshelf] = useState(false),
     [searchQuery, setSearchQuery] = useState(`${book.title.split(":")[0].replace(/\s*\([^)]*\)\s*$/, "").trim()} ${book.author}`);
   const manual = settings.manualSelection && (book.status === "wanted" || book.status === "available");
   const act = async (path: string, method = "POST", body?: unknown) => {
@@ -1001,17 +1003,15 @@ function BookModal({
             {book.acquisitionMode === "quick-add" ? "Search Prowlarr for replacement" : "Search for replacement"}
           </button>
         )}
-        {book.canRemove && (
-          <button
+        <button
             className="secondary"
             disabled={busy}
             title="Remove this entry from Grimarr"
-            onClick={() => act(`/books/${book.id}`, "DELETE")}
+            onClick={() => { setConfirmDelete(true); setDeleteFromAudiobookshelf(false); }}
           >
             <Trash2 size={16} />
-            Remove book
-          </button>
-        )}
+            Delete book
+        </button>
         <button
           className="secondary"
           disabled={busy}
@@ -1045,6 +1045,24 @@ function BookModal({
         )}
         {book.status === "available" && book.importedPath && !book.audiobookshelfItemId && <button className="secondary" disabled={busy} onClick={()=>act(`/books/${book.id}/retry`)}>Confirm Audiobookshelf indexing</button>}
       </div>
+      {confirmDelete && (
+        <section className="delete-confirmation" aria-label="Confirm book deletion">
+          <h3>Delete this book?</h3>
+          <p>Remove this entry from Grimarr and stop monitoring it. Existing qBittorrent torrents and download files will be kept.</p>
+          {book.audiobookshelfItemId && book.verifiedLibraryId && (
+            <label className="check-row">
+              <input type="checkbox" checked={deleteFromAudiobookshelf} disabled={busy} onChange={(e) => setDeleteFromAudiobookshelf(e.target.checked)} />
+              <span><strong>Also delete from Audiobookshelf</strong><small>Deletes the linked audiobook and its library files, including its listening progress.</small></span>
+            </label>
+          )}
+          <div className="modal-actions">
+            <button type="button" className="secondary" disabled={busy} onClick={() => { setConfirmDelete(false); setDeleteFromAudiobookshelf(false); }}>Cancel</button>
+            <button type="button" className="delete-button" disabled={busy} onClick={() => act(`/books/${book.id}?deleteFromAudiobookshelf=${deleteFromAudiobookshelf}`, "DELETE")}>
+              <Trash2 size={16} /> {busy ? "Deleting…" : deleteFromAudiobookshelf ? "Delete from both" : "Delete from Grimarr"}
+            </button>
+          </div>
+        </section>
+      )}
       {!!book.failedReleases?.length && (
         <section>
           <h3>Failed releases</h3>

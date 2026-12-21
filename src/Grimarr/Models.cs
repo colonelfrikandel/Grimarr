@@ -59,7 +59,9 @@ public record Book
     public DateTimeOffset AddedAt { get; init; } = DateTimeOffset.UtcNow;
     public DateTimeOffset NextSearch { get; set; } = DateTimeOffset.MinValue;
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool CanRemove => Status is "wanted" or "queued" or "library-review" && string.IsNullOrEmpty(TorrentHash) && string.IsNullOrEmpty(ImportedPath);
+    public bool CanRemove => true;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool CanSelectUnsubmitted => Status is "wanted" or "queued" or "library-review" && string.IsNullOrEmpty(TorrentHash) && string.IsNullOrEmpty(ImportedPath);
 }
 public record LibraryMatch(string Id,string Title,string Author,bool SameAuthor);
 // Never retain private download URLs in failure history.

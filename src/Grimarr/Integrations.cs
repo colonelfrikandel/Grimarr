@@ -54,6 +54,60 @@ public sealed class Integrations : IDisposable
         using var response = await client.PostAsync($"api/libraries/{Uri.EscapeDataString(settings.LibraryId)}/scan", null, ct);
         response.EnsureSuccessStatusCode();
     }
+    public async Task DeleteLibraryItem(Settings settings, Book book, CancellationToken ct)
+    {
+        if (book.VerifiedLibraryId != settings.LibraryId || string.IsNullOrWhiteSpace(settings.LibraryId) || string.IsNullOrWhiteSpace(settings.Audiobookshelf.ApiKey))
+            throw new InvalidOperationException("Select the book's confirmed Audiobookshelf library and verify its connection before deleting it.");
+        var id = book.AudiobookshelfItemId!;
+        var route = $"api/items/{Uri.EscapeDataString(id)}";
+        using var client = Client(settings.Audiobookshelf, "bearer");
+        string? localPath = null;
+        if (!string.IsNullOrEmpty(book.ImportedPath))
+            localPath = Importer.Under(settings.LibraryRoot, book.ImportedPath);
+
+        using var lookup = await client.GetAsync(route, ct);
+        if (lookup.StatusCode == HttpStatusCode.NotFound)
+        {
+            if (localPath != null && PathExists(localPath))
+                throw new InvalidOperationException("The linked Audiobookshelf item is already absent, but its imported files still exist. Review them in Audiobookshelf before removing this entry.");
+            return;
+        }
+        if (!lookup.IsSuccessStatusCode)
+            throw new InvalidOperationException($"Audiobookshelf could not verify the linked item (HTTP {(int)lookup.StatusCode}). The Grimarr entry was retained.");
+
+        using var document = JsonDocument.Parse(await lookup.Content.ReadAsStringAsync(ct));
+        var item = document.RootElement;
+        if (Text(item, "id") != id || Text(item, "libraryId") != book.VerifiedLibraryId || Text(item, "mediaType") != "book")
+            throw new InvalidOperationException("Audiobookshelf returned an unexpected item or library. Nothing was deleted.");
+
+        // Confirm that imported files still refer to the same directory, not a moved or replaced item.
+        var relative = Text(item, "relPath").Replace('\\', '/');
+        var remoteRoot = settings.AudiobookshelfLibraryPath.Replace('\\', '/').TrimEnd('/');
+        var remotePath = Text(item, "path").Replace('\\', '/');
+        if (relative.Length == 0 || relative.Split('/').Any(part => part is "" or "." or "..") || Path.IsPathRooted(relative))
+            throw new InvalidOperationException("Audiobookshelf returned an unsafe item path. Nothing was deleted.");
+        if (remoteRoot.Length > 0 ? remotePath != remoteRoot + "/" + relative : !remotePath.EndsWith("/" + relative, StringComparison.Ordinal))
+            throw new InvalidOperationException("The linked item is outside the configured Audiobookshelf folder. Nothing was deleted.");
+        if (localPath != null && Path.GetRelativePath(settings.LibraryRoot, localPath).Replace('\\', '/') != relative)
+            throw new InvalidOperationException("The linked item no longer matches the imported directory. Nothing was deleted.");
+        if (localPath == null && remoteRoot.Length > 0)
+            localPath = Importer.Under(settings.LibraryRoot, Path.Combine(settings.LibraryRoot, relative));
+        if (localPath != null) Importer.NoLinks(localPath);
+
+        // Audiobookshelf's hard-delete option removes the item from its database and filesystem.
+        using var deletion = await client.DeleteAsync(route + "?hard=1", ct);
+        if (!deletion.IsSuccessStatusCode && deletion.StatusCode != HttpStatusCode.NotFound)
+            throw new InvalidOperationException($"Audiobookshelf could not delete the item (HTTP {(int)deletion.StatusCode}). The Grimarr entry was retained.");
+        using var confirmation = await client.GetAsync(route, ct);
+        if (confirmation.StatusCode != HttpStatusCode.NotFound || (localPath != null && PathExists(localPath)))
+            throw new InvalidOperationException("Audiobookshelf deletion could not be confirmed. The Grimarr entry was retained; check its files and retry.");
+    }
+    private static bool PathExists(string path)
+    {
+        try { File.GetAttributes(path); return true; }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+    }
     public async Task<LibraryBook[]> LibraryBooks(Settings settings,CancellationToken ct)
     {
         if(string.IsNullOrWhiteSpace(settings.LibraryId) || string.IsNullOrWhiteSpace(settings.Audiobookshelf.ApiKey))throw new InvalidOperationException("Configure Audiobookshelf and select a library before checking availability.");
