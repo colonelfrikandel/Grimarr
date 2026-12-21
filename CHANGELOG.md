@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0-rc.4 — 2026-12-21
+
+- Change the owner password in Settings with current-password verification, matching confirmation and immediate session revocation. Empty/short/Unicode passwords remain supported. CLI reset remains available.
+- Explain download metadata waits, peer shortages, queueing, pauses, file checks, missing files, storage errors, stalls and connection problems, with validated peer/speed/ETA/availability metrics and timestamps.
+- Refresh diagnostics without resubmitting/resuming transfers, advancing imports, changing failure policy or resetting recovery timers. Missing values remain unknown; older data is identified.
+- Coordinate CLI and web password writes atomically, and correct the Settings save bar's dark-theme contrast.
+
 ## 1.0.0-rc.3 — 2026-12-20
 
 - Refresh the .NET/Ubuntu runtime and the pinned Trivy scanner against current security advisories.

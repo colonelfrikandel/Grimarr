@@ -1,6 +1,14 @@
 # Set or change your Grimarr password
 
-On your Docker host, run:
+## Change it in Settings
+
+Open **Settings → Password**. Enter your current password, the new password, and its confirmation, then click **Change password**. Save any other Settings edits first. On success, all sessions are signed out; sign in using the new password. No restart is needed.
+
+An incorrect current password or mismatched confirmation leaves your password and session unchanged. Changes require an authenticated owner session and the current password; attempts are rate limited. New passwords keep the same unrestricted rules described below, including empty passwords.
+
+## Reset it from the Docker host
+
+If you forgot the current password or cannot sign in, an operator with config access can run:
 
 ```bash
 docker exec -it grimarr dotnet /app/Grimarr.dll password

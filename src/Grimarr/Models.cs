@@ -54,6 +54,7 @@ public record Book
     public DateTimeOffset? MissingSince { get; set; }
     public DateTimeOffset? LastProgressAt { get; set; }
     public DateTimeOffset? LastDownloadCheck { get; set; }
+    public DownloadHealth? DownloadHealth { get; set; }
     public List<FailedRelease> FailedReleases { get; init; } = [];
     public DateTimeOffset AddedAt { get; init; } = DateTimeOffset.UtcNow;
     public DateTimeOffset NextSearch { get; set; } = DateTimeOffset.MinValue;

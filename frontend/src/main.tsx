@@ -51,6 +51,7 @@ import LoadingIndicator from "./components/shell/LoadingIndicator";
 
 type Page = "library" | "queue" | "activity" | "settings";
 function App() {
+  const [sessionNotice,setSessionNotice]=useState("");
   const [session, setSession] = useState<boolean | null>(null),
     [page, setPage] = useState<Page>("library"),
     [books, setBooks] = useState<Book[]>([]),
@@ -78,8 +79,10 @@ function App() {
       .then(() => setSession(true))
       .catch(() => setSession(false));
     const expired = () => setSession(false);
+    const passwordChanged=()=>{setSessionNotice("Password updated. Sign in with your new password.");setSelected(null);setAdd(false);setPage("library");setSession(false);};
     window.addEventListener("grimarr-session-expired", expired);
-    return () => window.removeEventListener("grimarr-session-expired", expired);
+    window.addEventListener("grimarr-password-changed",passwordChanged);
+    return () => {window.removeEventListener("grimarr-session-expired", expired);window.removeEventListener("grimarr-password-changed",passwordChanged);};
   }, []);
   useEffect(() => {
     if (!session) return;
@@ -97,7 +100,7 @@ function App() {
         <LoadingIndicator />
       </div>
     );
-  if (!session) return <Login onLogin={() => setSession(true)} />;
+  if (!session) return <Login notice={sessionNotice} onLogin={() => {setSessionNotice("");setSession(true);}} />;
   const downloading = books.filter((b) =>
     ["queued", "downloading", "download-failed", "import-pending", "import-failed", "scan-pending", "indexing", "library-review"].includes(b.status),
   );
@@ -176,6 +179,7 @@ function App() {
                     ["connections", "Connections"],
                     ["storage", "Media Management"],
                     ["profiles", "Profiles"],
+                    ["security", "Password"],
                   ].map(([id, title]) => (
                     <PageSidebarItem
                       key={id}
@@ -465,7 +469,7 @@ function Notice({ text, close }: { text: string; close?: () => void }) {
     </div>
   );
 }
-function Login({ onLogin }: { onLogin: () => void }) {
+function Login({ onLogin,notice }: { onLogin: () => void;notice?:string }) {
   const [password, setPassword] = useState(""),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
@@ -500,6 +504,7 @@ function Login({ onLogin }: { onLogin: () => void }) {
         </div>
         <h2>Sign in to Grimarr</h2>
         <p>Sign in with your Grimarr server password.</p>
+        {notice && <p className="success-message" role="status">{notice}</p>}
         {error && <Notice text={error} />}
         <Field label="Password">
           <input
@@ -953,9 +958,10 @@ function BookModal({
         <span className={"badge " + book.status}>
           {book.suspended ? "Monitoring paused" : statusLabel(book.status, !!book.audiobookshelfItemId)}
         </span>
-        <p>{book.message}</p>
+        {book.message!==book.downloadHealth?.summary && <p>{book.message}</p>}
         {book.selectedRelease && <small>{book.selectedRelease.title}</small>}
       </div>
+      {(["queued","downloading","download-failed"].includes(book.status)) && <DownloadDiagnostics book={book} monitoringPaused={book.suspended||!settings.automationEnabled} busy={busy} refresh={()=>act(`/books/${book.id}/diagnostics`)} />}
       {book.status === "library-review" && <section className="library-review" aria-label="Existing Audiobookshelf matches">
         <h3>Review existing audiobooks</h3>
         <p className="helper">Downloads are held. Similar titles can be different books or recordings. Choose the existing item you want, or explicitly download another copy.</p>
@@ -1127,6 +1133,48 @@ function BookModal({
       )}
     </Modal>
   );
+}
+function DownloadDiagnostics({book,monitoringPaused,busy,refresh}:{book:Book;monitoringPaused:boolean;busy:boolean;refresh:()=>Promise<void>}) {
+  const health=book.downloadHealth;
+  const staleMetrics=!!(health?.stale||monitoringPaused||(health?.sampledAt&&Date.now()-Date.parse(health.sampledAt)>120000));
+  const rate=(value?:number|null)=>{if(value==null)return "Unknown";if(value<1024)return `${value} B/s`;if(value<1024*1024)return `${(value/1024).toFixed(1)} KiB/s`;return `${(value/1024/1024).toFixed(1)} MiB/s`;};
+  const eta=(value?:number|null)=>{if(value==null)return "Unknown";if(value>=3600)return `${Math.floor(value/3600)}h ${Math.floor(value%3600/60)}m`;if(value>=60)return `${Math.floor(value/60)}m ${Math.floor(value%60)}s`;return `${value}s`;};
+  return <section className="download-diagnostics" aria-label="Download diagnostics">
+    <div className="diagnostics-heading"><div><div className="eyebrow">DOWNLOAD DIAGNOSTICS</div><h3>{health?.summary||"Waiting for the first client update"}</h3></div>
+      <button className="secondary small" type="button" disabled={busy||!book.torrentHash} onClick={()=>void refresh()}>Refresh diagnostics</button></div>
+    {monitoringPaused && <p className="helper">Monitoring is paused. These details will not update automatically; refreshing them does not resume a download.</p>}
+    {health && <><p>{health.advice}</p>
+      {health.stale && <p className="diagnostics-warning" role="status">A current client status could not be read. Any metrics below are from the last successful update.</p>}
+      <dl className="diagnostics-stats">
+        <div><dt>Connected seeds</dt><dd>{health.connectedSeeds??"Unknown"}</dd></div>
+        <div><dt>Seeds reported</dt><dd>{health.knownSeeds??"Unknown"}</dd></div>
+        <div><dt>Other peers</dt><dd>{health.connectedPeers??"Unknown"}</dd></div>
+        <div><dt>{staleMetrics?"Last observed speed":"Download speed"}</dt><dd>{rate(health.downloadBytesPerSecond)}</dd></div>
+        <div><dt>Estimated time</dt><dd>{staleMetrics?"Unknown":eta(health.etaSeconds)}</dd></div>
+        <div><dt>Availability</dt><dd>{health.availability==null?"Unknown":`${health.availability.toFixed(2)}×`}</dd></div>
+      </dl>
+      <p className="helper">1.0× availability means a complete set of pieces is available. Reported seeds do not guarantee reachable peers.</p>
+      {health.sampledAt && <p className="helper">Client data as of <time dateTime={health.sampledAt}>{new Date(health.sampledAt).toLocaleString()}</time>.</p>}
+      <p className="helper">Last check: <time dateTime={health.checkedAt}>{new Date(health.checkedAt).toLocaleString()}</time>.</p>
+    </>}
+    {book.status==="download-failed" && <p className="helper">This release remains failed until you explicitly retry it or choose a replacement. Refreshing diagnostics only checks its current state.</p>}
+  </section>;
+}
+function PasswordSettings() {
+  const [currentPassword,setCurrentPassword]=useState(""),[newPassword,setNewPassword]=useState(""),[confirmation,setConfirmation]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState("");
+  return <section className="settings-section" id="security" aria-label="Password management">
+    <div className="section-title"><span>04</span><div><h2>Password</h2><p>Change your sign-in password.</p></div></div>
+    <form onSubmit={async e=>{e.preventDefault();setError("");if(newPassword!==confirmation){setError("New passwords do not match. Nothing was changed.");return;}setBusy(true);try{await api("/password","POST",{currentPassword,newPassword,confirmation});setCurrentPassword("");setNewPassword("");setConfirmation("");window.dispatchEvent(new Event("grimarr-password-changed"));}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}>
+      <p className="helper">Enter your current password and the new password twice. There are no length or character rules; empty passwords are allowed. Save other Settings changes first: changing your password signs out all sessions.</p>
+      {error && <Notice text={error} />}
+      <div className="form-grid">
+        <Field label="Current password"><input type="password" autoComplete="current-password" value={currentPassword} disabled={busy} onChange={e=>setCurrentPassword(e.target.value)} /></Field>
+        <Field label="New password"><input type="password" autoComplete="new-password" value={newPassword} disabled={busy} onChange={e=>setNewPassword(e.target.value)} /></Field>
+        <Field label="Confirm new password"><input type="password" autoComplete="new-password" value={confirmation} disabled={busy} onChange={e=>setConfirmation(e.target.value)} /></Field>
+      </div>
+      <button className="primary" disabled={busy}>{busy?"Changing password…":"Change password"}</button>
+    </form>
+  </section>;
 }
 function SettingsPage({ onSaved }: { onSaved: () => Promise<void> }) {
   const [value, setValue] = useState<Settings | null>(null),
@@ -1538,6 +1586,7 @@ function SettingsPage({ onSaved }: { onSaved: () => Promise<void> }) {
           </button>
         </div>
       </form>
+      <PasswordSettings />
     </>
   );
 }

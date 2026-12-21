@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/colonelfrikandel/Grimarr/actions/workflows/ci.yml"><img src="https://github.com/colonelfrikandel/Grimarr/actions/workflows/ci.yml/badge.svg" alt="Build and verify" /></a>
-  <a href="docs/release-status.md"><img src="https://img.shields.io/badge/version-1.0.0--rc.3-a9b8ff" alt="Version 1.0.0-rc.3" /></a>
+  <a href="docs/release-status.md"><img src="https://img.shields.io/badge/version-1.0.0--rc.4-a9b8ff" alt="Version 1.0.0-rc.4" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0 license" /></a>
 </p>
 
@@ -45,6 +45,6 @@ Already running Grimarr? Read [updating and maintenance](docs/maintenance.md) an
 
 ## Release status
 
-**1.0.0-rc.3 is a release candidate.** GitHub Actions, live-service checks and the fresh security scans are recorded in [release status](docs/release-status.md). Broader beta/storage coverage and whole-system recovery remain before stable promotion. Pure v2 torrents, archive extraction, book-pack splitting and quality upgrades are not supported; see [current limits](docs/usage.md#limits).
+**1.0.0-rc.4 is a release candidate.** GitHub Actions, live-service checks and the fresh security scans are recorded in [release status](docs/release-status.md). Broader beta/storage coverage and whole-system recovery remain before stable promotion. Pure v2 torrents, archive extraction, book-pack splitting and quality upgrades are not supported; see [current limits](docs/usage.md#limits).
 
 See the [changelog](CHANGELOG.md), [security policy](SECURITY.md) and [third-party notices](THIRD_PARTY_NOTICES.md). Grimarr is independent of Servarr and licensed under [GPL-3.0](LICENSE).

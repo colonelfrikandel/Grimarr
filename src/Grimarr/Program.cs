@@ -38,6 +38,8 @@ builder.Services.AddAuthorization();
 builder.Services.AddRateLimiter(options => {
     options.AddPolicy("login", context => RateLimitPartition.GetFixedWindowLimiter("owner-login", _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     options.AddPolicy("catalog", _ => RateLimitPartition.GetFixedWindowLimiter("apple-books", _ => new FixedWindowRateLimiterOptions { PermitLimit = 15, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.AddPolicy("password-change", _ => RateLimitPartition.GetFixedWindowLimiter("password-change", _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.AddPolicy("download-status", _ => RateLimitPartition.GetFixedWindowLimiter("download-status", _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     options.RejectionStatusCode=429;
 });
 builder.Services.AddSingleton<Store>(); builder.Services.AddSingleton<Integrations>(); builder.Services.AddSingleton<Importer>(); builder.Services.AddSingleton<AppleCatalog>(); builder.Services.AddSingleton<Workflow>(); builder.Services.AddHostedService<Worker>();
@@ -79,6 +81,17 @@ app.MapPost("/api/login", async (LoginRequest input, HttpContext context, OwnerS
     return Results.Ok();
 }).RequireRateLimiting("login");
 var api = app.MapGroup("/api").RequireAuthorization();
+api.MapPost("/password", async (PasswordChangeRequest input,HttpContext context,OwnerSession sessions) => {
+    if(input.CurrentPassword is null || input.NewPassword is null || input.Confirmation is null)return Results.BadRequest(new {error="Enter the current password, new password and confirmation. Empty passwords are allowed."});
+    if(input.NewPassword!=input.Confirmation)return Results.BadRequest(new {error="New passwords do not match. Nothing was changed."});
+    if(!sessions.ChangePassword(input.CurrentPassword,input.NewPassword,context.User.FindFirstValue(AppSecurity.SessionClaim) ?? ""))return Results.BadRequest(new {error="Current password is incorrect or has changed. Nothing was saved."});
+    await context.SignOutAsync();return Results.Ok(new {message="Password updated. Sign in with your new password."});
+}).RequireRateLimiting("password-change");
+api.MapPost("/books/{id}/diagnostics", async (string id,Store store,Workflow workflow,CancellationToken ct) => {
+    await workflow.Gate.WaitAsync(ct);
+    try {var book=store.Books().FirstOrDefault(b=>b.Id==id);if(book==null)return Results.NotFound();await workflow.RefreshDiagnostics(book,ct);return Results.Ok(PublicBook(book));}
+    finally {workflow.Gate.Release();}
+}).RequireRateLimiting("download-status");
 api.MapGet("/system", () => {
     var build=typeof(Store).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute),false)
         .Cast<System.Reflection.AssemblyInformationalVersionAttribute>().Single().InformationalVersion.Split('+',2);
@@ -231,7 +244,7 @@ app.MapFallbackToFile("index.html");
 app.Run();
 
 static object PublicRelease(Release release) => new { release.Title, release.Indexer, release.Seeders, release.SeedersKnown, release.Size, release.ListenerRating, release.RatingCount, release.RatingSource };
-static object PublicBook(Book book) => new { book.Id, book.Title, book.Author, book.Cover, book.CatalogId, book.Description, book.PublishedDate, book.Genre, book.CatalogUrl, book.Preferences, book.Status, book.AcquisitionMode, book.Suspended, book.Message, book.Progress, book.TorrentHash, book.CanRemove, book.LibraryMatches,book.AudiobookshelfItemId,book.VerifiedLibraryId,selectedRelease = book.SelectedRelease == null ? null : PublicRelease(book.SelectedRelease), book.ImportedPath, book.AddedAt, book.NextSearch, book.FailureReason, failedReleases=book.FailedReleases.Select(f=>new { f.Title, f.Reason, f.At, f.Blocked, f.InfoHash }) };
+static object PublicBook(Book book) => new { book.Id, book.Title, book.Author, book.Cover, book.CatalogId, book.Description, book.PublishedDate, book.Genre, book.CatalogUrl, book.Preferences, book.Status, book.AcquisitionMode, book.Suspended, book.Message, book.Progress, book.TorrentHash, book.CanRemove, book.LibraryMatches,book.AudiobookshelfItemId,book.VerifiedLibraryId,selectedRelease = book.SelectedRelease == null ? null : PublicRelease(book.SelectedRelease), book.ImportedPath, book.AddedAt, book.NextSearch, book.FailureReason, downloadHealth=book.Status is "queued" or "downloading" or "download-failed" ? book.DownloadHealth : null, failedReleases=book.FailedReleases.Select(f=>new { f.Title, f.Reason, f.At, f.Blocked, f.InfoHash }) };
 static object PublicSettings(Settings settings) => new { settings = settings with { Prowlarr = settings.Prowlarr with { ApiKey = "", Password = "" }, Qbittorrent = settings.Qbittorrent with { ApiKey = "", Password = "" }, Audiobookshelf = settings.Audiobookshelf with { ApiKey = "", Password = "" } }, secrets = new { prowlarr = settings.Prowlarr.ApiKey.Length > 0, qbittorrent = settings.Qbittorrent.Password.Length > 0, audiobookshelf = settings.Audiobookshelf.ApiKey.Length > 0 } };
 static Settings Merge(Settings input, Settings old) => input with {
     Prowlarr = input.Prowlarr with { ApiKey = string.IsNullOrEmpty(input.Prowlarr.ApiKey) ? old.Prowlarr.ApiKey : input.Prowlarr.ApiKey },
@@ -260,6 +273,7 @@ static void ValidateSettings(Settings settings)
     if(settings.AutomationEnabled && (string.IsNullOrWhiteSpace(settings.LibraryId) || string.IsNullOrWhiteSpace(settings.Audiobookshelf.ApiKey))) throw new InvalidOperationException("Configure Audiobookshelf credentials and select a library before enabling automation. Prowlarr is optional for Quick Add.");
 }
 record LoginRequest(string Password);
+record PasswordChangeRequest(string? CurrentPassword,string? NewPassword,string? Confirmation);
 record BookInput(string Title, string Author, string Cover = "", string CatalogId = "", Preferences? Preferences = null, string? CatalogSelectionId = null);
 record SelectionInput(string[] SelectionIds);
 record LibraryReviewInput(string Action,string? ItemId=null);

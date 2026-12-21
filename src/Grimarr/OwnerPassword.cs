@@ -31,6 +31,13 @@ public sealed class OwnerPassword
     public static bool Verify(HashState state,string password)=>CryptographicOperations.FixedTimeEquals(
         Rfc2898DeriveBytes.Pbkdf2(password,Convert.FromBase64String(state.Salt),state.Iterations,HashAlgorithmName.SHA256,32),Convert.FromBase64String(state.Hash));
     public void Set(string password)=>Write(password,true);
+    public bool TryChange(string currentPassword,string nextPassword,string expectedFingerprint)
+    {
+        using var locked=Lock(file);
+        var state=Current();
+        if(!AppSecurity.ValidSession(Fingerprint(state),expectedFingerprint) || !Verify(state,currentPassword))return false;
+        WriteStateCore(file,Create(nextPassword),true);return true;
+    }
     private void Write(string password,bool overwrite)=>WriteState(file,Create(password),overwrite);
     private static HashState Create(string password)
     {
@@ -39,6 +46,15 @@ public sealed class OwnerPassword
         return new("PBKDF2-SHA256",Iterations,Convert.ToBase64String(salt),Convert.ToBase64String(hash));
     }
     private static void WriteState(string file,HashState state,bool overwrite)
+    {
+        using var locked=Lock(file);WriteStateCore(file,state,overwrite);
+    }
+    private static FileStream Lock(string file)
+    {
+        var options=PrivateOptions();options.Mode=FileMode.OpenOrCreate;options.Share=FileShare.None;
+        return new FileStream(file+".lock",options);
+    }
+    private static void WriteStateCore(string file,HashState state,bool overwrite)
     {
         var temporary=Path.Combine(Path.GetDirectoryName(file)!,".owner-password-"+Guid.NewGuid().ToString("N"));
         try

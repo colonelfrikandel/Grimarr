@@ -1,6 +1,6 @@
 # Release status
 
-Current candidate: **1.0.0-rc.3**. Verification refreshed **2026-12-20**.
+Current feature candidate: **1.0.0-rc.4** (Settings password management and download diagnostics). The completed release-validation baseline below applies to **1.0.0-rc.3**, verified **2026-12-20**. RC4 verification will be recorded after its build is tested.
 
 ## GitHub Actions
 

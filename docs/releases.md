@@ -1,6 +1,6 @@
 # Release packaging and installation
 
-Current version: **1.0.0-rc.3**, a release candidate for Linux/amd64 Docker hosts. Tested candidate bundles are available as GitHub Actions artifacts. Stable GitHub Release and registry publication remain pending. No `latest` image alias is used. Image tags include both version and source revision; `release.json` records the exact image ID.
+Current version: **1.0.0-rc.4**, a release candidate for Linux/amd64 Docker hosts. Tested candidate bundles are available as GitHub Actions artifacts. Stable GitHub Release and registry publication remain pending. No `latest` image alias is used. Image tags include both version and source revision; `release.json` records the exact image ID.
 
 ## Delivered files
 

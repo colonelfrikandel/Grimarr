@@ -51,6 +51,14 @@ Open a failed book to choose:
 
 Completed downloads enter a separate import stage. Invalid audio or storage errors show **Import needs attention**; fix the files, permissions, free space, or mappings and click **Retry import**. Import retries use the saved completed-download path, even if the torrent was removed. Private staging folders are rebuilt on retry, and a completed atomic import can be recovered after a restart. Audiobookshelf scan failures retain the import and retry separately.
 
+## Download diagnostics
+
+Open a downloading or failed book to see **Download diagnostics**. Grimarr explains metadata lookup, missing peer connections, queue limits, pauses, file checks, moving/allocation, storage problems and missing torrents. A configured stall timeout remains separate from an observation that peers are unavailable.
+
+The panel shows connected seeds, tracker-reported seeds, other connected peers, download speed, estimated time, availability and sample/check timestamps. Missing counters and unknown ETAs are shown as **Unknown**, not zero. Availability of 1.0× represents a complete set of pieces; reported seeds are not a guarantee of reachable peers. Transfers can make progress using partial peers without a connected seed.
+
+**Refresh diagnostics** explicitly reads current qBittorrent status. It works while monitoring/automation is paused and does not add/resume a torrent, import files, change failure history, reset stall/missing timers or retry a failed release. Connection problems retain clearly marked older metrics and do not blocklist the release. Failed books still require **Retry this release** or an explicit replacement choice.
+
 ## Limits
 
 - **Listener ratings are not available yet.** Automatic selection currently uses release matching, edition preferences, format preference, and seeder availability.

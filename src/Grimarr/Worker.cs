@@ -44,7 +44,7 @@ public sealed class Workflow(Store store, Integrations integrations, Importer im
     {
         if (book.Status != "download-failed") throw new InvalidOperationException("Only a failed download can be replaced. Resolve import or connection errors and retry instead.");
         // History and the new search state are one persisted book update.
-        book.Status="wanted"; book.SelectedRelease=null; book.TorrentHash=null; book.Progress=0;
+        book.Status="wanted"; book.SelectedRelease=null; book.TorrentHash=null; book.DownloadHealth=null; book.Progress=0;
         book.AcquisitionMode="prowlarr";
         book.FailureReason=null; book.MissingSince=null; book.LastProgressAt=null; book.LastDownloadCheck=null;
         book.DownloadPath=null; book.NextSearch=DateTimeOffset.MinValue; book.Suspended=false;
@@ -173,12 +173,28 @@ public sealed class Workflow(Store store, Integrations integrations, Importer im
                 {
                     // Connection failures must not count as observed stall/missing time.
                     book.LastDownloadCheck=null; book.MissingSince=null;
+                    if(book.Status=="downloading")book.DownloadHealth=DownloadHealth.Unavailable(DateTimeOffset.UtcNow,book.DownloadHealth);
                     book.Message = SafeError(ex); book.NextSearch = DateTimeOffset.UtcNow.AddMinutes(5);
                     store.Save(book); store.Log(book,book.Message);
                 }
             }
         }
         finally { Gate.Release(); }
+    }
+    public async Task RefreshDiagnostics(Book book,CancellationToken ct)
+    {
+        if(book.TorrentHash is null || book.Status is not ("queued" or "downloading" or "download-failed"))throw new InvalidOperationException("Diagnostics require a tracked torrent at the download stage.");
+        try
+        {
+            using var qbit=await integrations.Qbittorrent(store.Settings(),ct);
+            var torrents=await qbit.Info(book.TorrentHash,ct);var now=DateTimeOffset.UtcNow;
+            book.DownloadHealth=torrents.Length==0 ? DownloadHealth.Missing(now,book.MissingSince is {} since && now-since>=TimeSpan.FromMinutes(2)) : DownloadHealth.Sample(torrents[0],now);
+        }
+        catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
+        catch(Exception){book.DownloadHealth=DownloadHealth.Unavailable(DateTimeOffset.UtcNow,book.DownloadHealth);}
+        if(book.Status=="downloading")book.Message=book.DownloadHealth.Summary;
+        // Explicit observation only: preserve workflow state, failure history, pause and timers.
+        store.Save(book);
     }
     private async Task Advance(Settings settings, Book book, CancellationToken ct)
     {
@@ -232,23 +248,25 @@ public sealed class Workflow(Store store, Integrations integrations, Importer im
             if(torrents.Length == 0)
             {
                 book.MissingSince ??= DateTimeOffset.UtcNow;
+                book.DownloadHealth=DownloadHealth.Missing(DateTimeOffset.UtcNow,DateTimeOffset.UtcNow-book.MissingSince>=TimeSpan.FromMinutes(2));
                 if (DateTimeOffset.UtcNow-book.MissingSince >= TimeSpan.FromMinutes(2)) FailDownload(book,"Torrent is missing from qBittorrent.");
                 else { book.Message="Waiting for qBittorrent to report the torrent (up to two minutes)."; store.Save(book); }
                 return;
             }
             book.MissingSince=null;
             var torrent = torrents[0]; var state = Integrations.Text(torrent,"state");
+            book.DownloadHealth=DownloadHealth.Sample(torrent,DateTimeOffset.UtcNow);
             if(state is "error" or "missingFiles") { FailDownload(book,"qBittorrent reports " + state + ". Check storage and the download client before replacing this release."); return; }
-            var progress = torrent.GetProperty("progress").GetDouble();
+            var progress = DownloadHealth.ReadProgress(torrent) ?? throw new InvalidOperationException("Download client returned an incomplete progress response.");
             var pollSeconds=int.TryParse(configuration?["GRIMARR_POLL_SECONDS"],out var interval) ? Math.Clamp(interval,1,300) : 15;
             if (ObserveStall(book,state,progress,DateTimeOffset.UtcNow,settings.StallTimeoutMinutes,Math.Max(120,pollSeconds*2)))
-            { FailDownload(book,$"No download progress for {settings.StallTimeoutMinutes} minutes."); return; }
+            { book.DownloadHealth=book.DownloadHealth with {Code="stalled",Summary="Download has stopped making progress",Advice=$"The configured {settings.StallTimeoutMinutes}-minute stall timeout was reached. Inspect peers/storage before retrying or choosing a replacement."};FailDownload(book,$"No download progress for {settings.StallTimeoutMinutes} minutes."); return; }
             book.Progress = progress;
-            book.Message = "qBittorrent: " + state;
-            var complete = book.Progress >= 1 && torrent.TryGetProperty("amount_left",out var left) && left.GetInt64() == 0 && !state.StartsWith("checking") && state is not ("moving" or "metaDL" or "allocating");
+            book.Message = book.DownloadHealth.Summary;
+            var complete = DownloadHealth.Complete(torrent,state);
             if(!complete) { store.Save(book); return; }
             book.DownloadPath=Integrations.Text(torrent,"content_path");
-            book.Status="import-pending"; book.Message = "Validating and importing audio"; store.Save(book);
+            book.Status="import-pending"; book.DownloadHealth=null;book.Message = "Validating and importing audio"; store.Save(book);
         }
         if(book.Status == "import-pending")
         {

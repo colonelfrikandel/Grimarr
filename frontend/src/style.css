@@ -15,7 +15,7 @@
 :root {
   font-family: Arial, Helvetica, sans-serif;
   color: #444;
-  background: #f5f7fa;
+  background: #151822;
   font-size: 14px;
   --accent: #49b77a;
   --line: #ddd;
@@ -1463,3 +1463,11 @@ main { margin-left: 230px; padding-top: 64px; background: transparent; }
   .content { padding: 22px 16px 94px; }
   .book-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 14px; }
 }
+.download-diagnostics { margin: 20px 0; padding: 18px; border: 1px solid #34394a; border-radius: 12px; background: #141721; }
+.diagnostics-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: wrap; }
+.diagnostics-heading h3 { margin: 6px 0 0; }
+.diagnostics-stats { display: grid; grid-template-columns: repeat(auto-fit,minmax(130px,1fr)); gap: 16px; }
+.diagnostics-stats dt { color: #a4aec6; font-size: .82rem; }
+.diagnostics-stats dd { margin: 4px 0 0; overflow-wrap: anywhere; font-weight: 600; }
+.diagnostics-warning { color: #e7c68e; }
+.success-message { color: #b8d7a4; }

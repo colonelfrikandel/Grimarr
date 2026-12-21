@@ -47,10 +47,16 @@ export type Book = {
   preferences: Preferences;
   selectedRelease?: { title: string };
   importedPath?: string;
+  torrentHash?: string;
   libraryMatches?: {id:string;title:string;author:string;sameAuthor:boolean}[];
   audiobookshelfItemId?: string;
   verifiedLibraryId?: string;
   failureReason?: string;
+  downloadHealth?: {
+    code: string; summary: string; advice: string; checkedAt: string; sampledAt?: string; stale: boolean;
+    clientState?: string; connectedSeeds?: number; knownSeeds?: number; connectedPeers?: number;
+    downloadBytesPerSecond?: number; etaSeconds?: number; availability?: number; progress?: number;
+  };
   failedReleases: { title: string; reason: string; at: string; blocked: boolean; infoHash?: string }[];
 };
 export type CatalogBook = {
