@@ -70,3 +70,7 @@ docker compose logs -f grimarr
 Open `http://localhost:8787` on the Docker host, or `http://SERVER_IP:8787` when listening on a network interface. Sign in with the password you initialized. Substitute the configured port if it differs from `8787`. Passwords have no length/composition restrictions and are saved only as a salted hash. To change one without restarting, see [passwords.md](passwords.md).
 
 The initial build requires internet access to download images and dependencies. Catalog and indexer searches contact their upstream services, and catalog covers load from the catalog's image servers. The web interface assets are served locally.
+
+## Homepage dashboard
+
+Set `GRIMARR_DASHBOARD_STATS: 'true'` in the Grimarr container environment to enable `GET /api/dashboard/stats`. It returns only available, wanted, queued and failed book counts for a trusted dashboard without requiring a login. The endpoint is disabled by default. Configure a Homepage custom API widget to use this endpoint and keep the existing health endpoint for uptime. Public book details and settings still require authentication.

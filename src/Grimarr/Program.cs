@@ -74,6 +74,21 @@ app.Use(async (context,next) => {
 });
 app.UseDefaultFiles(); app.UseStaticFiles(); app.UseAuthentication(); app.UseAuthorization(); app.UseRateLimiter();
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
+// Optional read-only aggregate metrics for dashboards such as Homepage.
+if (builder.Configuration.GetValue<bool>("GRIMARR_DASHBOARD_STATS"))
+{
+    app.MapGet("/api/dashboard/stats", (Store store) =>
+    {
+        var books = store.Books().ToArray();
+        return Results.Ok(new
+        {
+            available = books.Count(book => book.Status == "available" && book.AudiobookshelfItemId != null),
+            wanted = books.Count(book => book.Status is "wanted" or "library-review"),
+            queued = books.Count(book => book.Status is "queued" or "downloading" or "import-pending" or "scan-pending" or "indexing"),
+            failed = books.Count(book => book.Status is "download-failed" or "import-failed")
+        });
+    });
+}
 app.MapPost("/api/login", async (LoginRequest input, HttpContext context, OwnerSession sessions) => {
     var version=sessions.LoginVersion(input.Password);
     if(version is null)return Results.Unauthorized();

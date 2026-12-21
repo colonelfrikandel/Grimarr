@@ -29,11 +29,20 @@ async function api(...args){return (await request(...args)).value;}
 async function login(password){return (await request('/login','POST',{password},200,'')).response.headers.get('set-cookie').split(';')[0];}
 async function check(label,fn){await fn();checks++;console.log('PASS:',label);}
 try{
- server=spawn(process.env.DOTNET_EXE||'dotnet',[path.resolve('src/Grimarr/bin/Debug/net10.0/Grimarr.dll'),'--contentRoot',path.resolve('src/Grimarr')],{env:{...process.env,ASPNETCORE_URLS:base,GRIMARR_CONFIG:config,GRIMARR_PASSWORD:initial},stdio:['ignore','pipe','pipe'],windowsHide:true});server.stdout.on('data',d=>logs+=d);server.stderr.on('data',d=>logs+=d);
+ server=spawn(process.env.DOTNET_EXE||'dotnet',[path.resolve('src/Grimarr/bin/Debug/net10.0/Grimarr.dll'),'--contentRoot',path.resolve('src/Grimarr')],{env:{...process.env,ASPNETCORE_URLS:base,GRIMARR_CONFIG:config,GRIMARR_PASSWORD:initial,GRIMARR_DASHBOARD_STATS:"true"},stdio:['ignore','pipe','pipe'],windowsHide:true});server.stdout.on('data',d=>logs+=d);server.stderr.on('data',d=>logs+=d);
  let ready=false;for(let i=0;i<100;i++){try{if((await fetch(base+'/health')).ok){ready=true;break;}}catch{}await new Promise(r=>setTimeout(r,100));}assert(ready,logs);cookie=await login(initial);
  const s=(await api('/settings')).settings;s.qbittorrent={url:`http://127.0.0.1:${mock.address().port}`,username:'fixture',password:'private-qbit-fixture'};s.downloadRoot=path.join(root,'downloads');s.libraryRoot=path.join(root,'library');await Promise.all([s.downloadRoot,s.libraryRoot].map(p=>mkdir(p)));s.automationEnabled=false;await api('/settings','PUT',s);
  const created=await api('/books/quick-add','POST',{title:'Diagnostics fixture',author:'Fixture author',source:'a'.repeat(40)});
  db=new DatabaseSync(path.join(config,'grimarr.db'));const original=JSON.parse(db.prepare('SELECT json FROM books WHERE id=?').get(created.id).json);Object.assign(original,{status:'downloading',torrentHash:'a'.repeat(40),suspended:true,nextSearch:new Date(Date.now()+3600000).toISOString(),lastProgressAt:new Date(Date.now()-300000).toISOString(),lastDownloadCheck:new Date(Date.now()-60000).toISOString(),missingSince:new Date(Date.now()-60000).toISOString()});db.prepare('UPDATE books SET json=? WHERE id=?').run(JSON.stringify(original),created.id);
+ await check('Opt-in dashboard exposes only aggregate workflow counts without a session',async()=>{
+  const cases={available:{available:1,wanted:0,queued:0,failed:0},wanted:{available:0,wanted:1,queued:0,failed:0},'library-review':{available:0,wanted:1,queued:0,failed:0},downloading:{available:0,wanted:0,queued:1,failed:0},'import-pending':{available:0,wanted:0,queued:1,failed:0},'download-failed':{available:0,wanted:0,queued:0,failed:1},'import-failed':{available:0,wanted:0,queued:0,failed:1}};
+  for(const [status,counts] of Object.entries(cases)){
+   db.prepare('UPDATE books SET json=? WHERE id=?').run(JSON.stringify({...original,status,audiobookshelfItemId:status==='available'?'fixture-item':null}),created.id);
+   assert.deepEqual(await api('/dashboard/stats','GET',undefined,200,''),counts);
+  }
+  db.prepare('UPDATE books SET json=? WHERE id=?').run(JSON.stringify(original),created.id);
+  await api('/books','GET',undefined,401,'');
+ });
  const route='/books/'+created.id+'/diagnostics';
  await check('Diagnostics require owner authentication and the mutation header',async()=>{await api(route,'POST',{},401,'');await api(route,'POST',{},403,cookie,false);});
  for(const [fixture,code] of Object.entries({active:'downloading',metadata:'metadata',noseeds:'no-peers',reported:'waiting-connections',partial:'partial-availability',queued:'queued',paused:'paused',checking:'checking',storage:'storage-error',unknown:'waiting',missing:'missing'})){
