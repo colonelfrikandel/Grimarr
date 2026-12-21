@@ -111,7 +111,7 @@ try {
   unavailable=false;await api(`/books/${id}/retry`,'POST');
   torrents.get(hashes[2]).state='stoppedDL';
   await restartWith(b=>{b.lastProgressAt=new Date(Date.now()-1200000).toISOString();b.lastDownloadCheck=new Date().toISOString();});
-  await waitFor(async()=> (await book()).message.includes('stoppedDL'),'paused state');
+  await waitFor(async()=> {const health=(await book()).downloadHealth;return health?.code==='paused'&&health.clientState==='stoppedDL';},'paused state');
   await check('Paused download does not trigger stall recovery',async()=>{assert.equal((await book()).status,'downloading');assert.equal(adds,4);});
   settings={...settings,automaticFailedDownloadRecovery:false};await api('/settings','PUT',settings);
   torrents.get(hashes[2]).state='stalledDL';
