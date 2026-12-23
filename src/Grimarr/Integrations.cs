@@ -185,6 +185,36 @@ public sealed class Qbit(HttpClient client) : IDisposable
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
         return doc.RootElement.EnumerateArray().Select(x => x.Clone()).ToArray();
     }
+    public async Task<bool> RemoveOwnedTransfer(Book book, CancellationToken ct)
+    {
+        var hash = book.TorrentHash!;
+        if (hash.Length != 40 || !hash.All(Uri.IsHexDigit))
+            throw new InvalidOperationException("The tracked torrent identity is invalid; deletion was stopped.");
+        var matches = await Info(hash, ct);
+        if (matches.Length == 0) return false;
+        if (matches.Length != 1 || !Integrations.Text(matches[0], "hash").Equals(hash, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("qBittorrent returned an unexpected torrent identity; deletion was stopped.");
+        var torrent = matches[0];
+        var tags = Integrations.Text(torrent, "tags").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        // A collection may have been created by a previously removed Grimarr entry.
+        var owned = tags.Contains("grimarr-" + book.Id, StringComparer.OrdinalIgnoreCase) ||
+            (book.SelectedRelease?.IsCollection == true && tags.Any(tag => tag.StartsWith("grimarr-", StringComparison.OrdinalIgnoreCase) && Guid.TryParseExact(tag[8..], "N", out _)));
+        if (!owned || Integrations.Text(torrent, "category") != "grimarr") return false;
+
+        using var response = await client.PostAsync("api/v2/torrents/delete", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["hashes"] = hash,
+            ["deleteFiles"] = "false"
+        }), ct);
+        response.EnsureSuccessStatusCode();
+        // The client may acknowledge before its asynchronous removal completes.
+        for (var attempt = 0; attempt < 10; attempt++)
+        {
+            if ((await Info(hash, ct)).Length == 0) return true;
+            await Task.Delay(250, ct);
+        }
+        throw new InvalidOperationException("qBittorrent has not confirmed removal. The Grimarr entry was retained; try again.");
+    }
     public async Task Add(Settings settings, Book book, byte[]? torrent, string? magnet, CancellationToken ct, bool collection=false)
     {
         using var content = new MultipartFormDataContent();

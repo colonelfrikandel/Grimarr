@@ -196,6 +196,17 @@ api.MapDelete("/books/{id}", async (string id, bool? deleteFromAudiobookshelf, S
             await integrations.DeleteLibraryItem(store.Settings(), book, ct);
             store.Log(book, "Confirmed Audiobookshelf item removed");
         }
+        if (book.Status is "queued" or "downloading" or "download-failed" or "collection-review" && !string.IsNullOrEmpty(book.TorrentHash))
+        {
+            var shared = store.Books().Any(other => other.Id != book.Id &&
+                (book.TorrentHash.Equals(other.TorrentHash, StringComparison.OrdinalIgnoreCase) ||
+                 book.TorrentHash.Equals(other.SelectedRelease?.InfoHash, StringComparison.OrdinalIgnoreCase)));
+            if (!shared)
+            {
+                using var qbit = await integrations.Qbittorrent(store.Settings(), ct);
+                if (await qbit.RemoveOwnedTransfer(book, ct)) store.Log(book, "Removed unfinished qBittorrent transfer; source files retained");
+            }
+        }
         store.Remove(book);
         return Results.NoContent();
     }

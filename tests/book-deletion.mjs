@@ -15,9 +15,24 @@ const source = path.join(downloads, 'original.m4b');
 await mkdir(imported, { recursive: true });
 await writeFile(path.join(imported, 'audio.m4b'), 'fixture audio');
 await writeFile(source, 'original');
-let exists = true, mode = 'ok', deletes = 0, qbitCalls = 0;
+let exists = true, mode = 'ok', deletes = 0, qbitCalls = 0, torrentDeletes = 0, qbitOffline = false;
+const torrents = new Map();
 const mock = http.createServer(async (req, res) => {
-  if (req.url.startsWith('/api/v2/')) { qbitCalls++; res.statusCode = 500; return res.end(); }
+  if (req.url.startsWith('/api/v2/')) {
+    qbitCalls++;
+    if(qbitOffline){res.statusCode=503;return res.end();}
+    if(req.url==='/api/v2/auth/login')return res.end('Ok.');
+    if(req.url.startsWith('/api/v2/torrents/info?')){
+      const hash=new URL(req.url,'http://fixture').searchParams.get('hashes');
+      res.setHeader('Content-Type','application/json');return res.end(JSON.stringify(torrents.has(hash)?[torrents.get(hash)]:[]));
+    }
+    if(req.url==='/api/v2/torrents/delete'){
+      const chunks=[];for await(const chunk of req)chunks.push(chunk);
+      const fields=new URLSearchParams(Buffer.concat(chunks).toString());assert.equal(fields.get('deleteFiles'),'false');
+      assert(torrents.delete(fields.get('hashes')));torrentDeletes++;return res.end();
+    }
+    res.statusCode=500;return res.end();
+  }
   if (!req.url.startsWith('/api/items/confirmed-item')) { res.statusCode = 404; return res.end(); }
   if (mode === 'offline') { res.statusCode = 503; return res.end(); }
   if (!exists) { res.statusCode = 404; return res.end(); }
@@ -58,7 +73,19 @@ try {
   const linked = {status:'available',audiobookshelfItemId:'confirmed-item',verifiedLibraryId:'fixture',importedPath:imported};
   const failed = await create('Failed fixture',{status:'download-failed',torrentHash:'a'.repeat(40),suspended:true});
   await check('Deletion requires authentication and CSRF header',async()=>{await api('/books/'+failed,'DELETE',undefined,401,'');await api('/books/'+failed,'DELETE',undefined,403,cookie,false);});
-  await check('A failed download can be deleted without touching the download client',async()=>{await api('/books/'+failed,'DELETE',undefined,204);assert(!(await api('/books')).some(b=>b.id===failed));assert.equal(qbitCalls,0);assert(await stat(source));});
+  await check('A failed download with an already absent torrent can be removed',async()=>{await api('/books/'+failed,'DELETE',undefined,204);assert(!(await api('/books')).some(b=>b.id===failed));assert.equal(torrentDeletes,0);assert(await stat(source));});
+  for(const [stage,letter] of [['queued','b'],['downloading','c'],['collection-review','d']]){
+    const hash=letter.repeat(40), id=await create('Cancel '+stage,{status:stage,torrentHash:hash});
+    torrents.set(hash,{hash,category:'grimarr',tags:'grimarr-'+id});
+    await check('Removes the exact owned '+stage+' torrent and keeps files',async()=>{const previous=torrentDeletes;await api('/books/'+id,'DELETE',undefined,204);assert(!torrents.has(hash));assert.equal(torrentDeletes,previous+1);assert(await stat(source));});
+  }
+  const hash='e'.repeat(40), shared=await create('Shared torrent',{status:'downloading',torrentHash:hash}), second=await create('Second book',{status:'queued',torrentHash:hash});
+  torrents.set(hash,{hash,category:'grimarr',tags:'grimarr-'+shared});
+  await check('Shared and externally owned torrents remain untouched',async()=>{const previous=torrentDeletes;await api('/books/'+shared,'DELETE',undefined,204);assert(torrents.has(hash));await api('/books/'+second,'DELETE',undefined,204);assert(torrents.has(hash));assert.equal(torrentDeletes,previous);});
+  const offline=await create('Offline download',{status:'downloading',torrentHash:'f'.repeat(40)});qbitOffline=true;
+  await check('Client outage retains the entry so cancellation can be retried',async()=>{await api('/books/'+offline,'DELETE',undefined,400);assert((await api('/books')).some(b=>b.id===offline));});qbitOffline=false;
+  await api('/books/'+offline,'DELETE',undefined,204);
+  const beforeCompleted=qbitCalls;
   const missingLink=await create('Unconfirmed fixture',{status:'indexing'});
   await check('Unconfirmed items cannot request Audiobookshelf deletion',async()=>{await api('/books/'+missingLink+'?deleteFromAudiobookshelf=true','DELETE',undefined,409);assert((await api('/books')).some(b=>b.id===missingLink));assert.equal(deletes,0);});
   const keep=await create('Grimarr only',linked);
@@ -76,7 +103,7 @@ try {
   await check('Already deleted linked items can be removed after the files are gone',async()=>{await api(route,'DELETE',undefined,204);assert(!(await api('/books')).some(b=>b.id===book));});
   exists=true;mode='ok';await mkdir(imported,{recursive:true});await writeFile(path.join(imported,'audio.m4b'),'fixture');
   const final=await create('Complete delete',linked);
-  await check('Permanent deletion verifies the exact item and removes the library copy only',async()=>{await api('/books/'+final+'?deleteFromAudiobookshelf=true','DELETE',undefined,204);assert(!exists);await assert.rejects(stat(imported));assert(await stat(source));assert.equal(qbitCalls,0);assert(!(await api('/books')).some(b=>b.id===final));});
+  await check('Permanent deletion verifies the exact item and removes the library copy only',async()=>{await api('/books/'+final+'?deleteFromAudiobookshelf=true','DELETE',undefined,204);assert(!exists);await assert.rejects(stat(imported));assert(await stat(source));assert.equal(qbitCalls,beforeCompleted);assert(!(await api('/books')).some(b=>b.id===final));});
   console.log(`${checks} book deletion integration checks passed.`);
 } finally {
   db?.close();

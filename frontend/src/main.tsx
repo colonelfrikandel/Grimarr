@@ -1070,7 +1070,7 @@ function BookModal({
       {confirmDelete && (
         <section className="delete-confirmation" aria-label="Confirm book deletion">
           <h3>Delete this book?</h3>
-          <p>Remove this entry from Grimarr and stop monitoring it. Existing qBittorrent torrents and download files will be kept.</p>
+          <p>Remove this entry from Grimarr and stop monitoring it. Unfinished torrents owned by Grimarr are removed from qBittorrent unless another book shares them. Download files and completed torrents are kept.</p>
           {book.audiobookshelfItemId && book.verifiedLibraryId && (
             <label className="check-row">
               <input type="checkbox" checked={deleteFromAudiobookshelf} disabled={busy} onChange={(e) => setDeleteFromAudiobookshelf(e.target.checked)} />
