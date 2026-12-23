@@ -1477,6 +1477,12 @@ main { margin-left: 230px; padding-top: 64px; background: transparent; }
 .delete-confirmation .check-row { display: flex; align-items: flex-start; gap: 10px; margin: 12px 0; cursor: pointer; }
 .delete-confirmation .check-row input { flex: 0 0 auto; margin-top: 3px; }
 .delete-confirmation .check-row small { display: block; margin-top: 4px; }
+.collection-files { max-height: 340px; overflow-y: auto; margin: 12px 0; border: 1px solid #303440; border-radius: 8px; }
+.collection-files .check-row, .modal form > .check-row { display: flex; align-items: flex-start; gap: 10px; padding: 10px; cursor: pointer; }
+.collection-files .check-row + .check-row { border-top: 1px solid #303440; }
+.collection-files .check-row input { flex: 0 0 auto; margin-top: 3px; }
+.collection-files .check-row span { min-width: 0; overflow-wrap: anywhere; }
+.collection-files .check-row small { display: block; margin-top: 4px; }
 .delete-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 14px; border: 1px solid #d88b90; border-radius: 7px; color: #fff; background: #813d46; cursor: pointer; }
 .delete-button:hover { background: #9c4954; }
 .delete-button:disabled { opacity: .6; cursor: wait; }

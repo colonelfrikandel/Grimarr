@@ -150,4 +150,5 @@ DownloadHealthChecks.Run(Check);
 await SecurityChecks.Run(Check,Throws);
 await MetadataChecks.Run(Check);
 await ImportChecks.Run(Check);
+await CollectionChecks.Run(Check);
 Console.WriteLine($"\n{passed} checks passed.");

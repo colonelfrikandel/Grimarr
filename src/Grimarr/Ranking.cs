@@ -8,6 +8,8 @@ public static class Ranking
     private static HashSet<string> Words(string value) => Normalize(value).Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
     public static bool ContainsWords(string actual, string expected) => Words(expected).Count > 0 && Words(expected).IsSubsetOf(Words(actual));
     private static bool Has(string title, string expression) => Regex.IsMatch(title, expression, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    public static bool IsCollection(string title) => Has(title, @"\b(bundle|collection|omnibus|box\s*set|complete\s+(series|works|audiobooks)|(?:books?|volumes?|series)\s*\d+\s*[-–]\s*\d+|all\s+(?:books|audiobooks)|bibliography|anthology|trilogy|(?:saga|author|audiobook|series)\s+pack)\b");
+    public static bool IsDramatized(string title) => Has(title, @"\b(dramati[sz]ed|full[ -]cast|graphic[ -]?audio|audio[ -]drama|audio immersion tunnel)\b");
     public static RankedRelease Rank(Book book, Release release)
     {
         var reasons = new List<string>(); var eligible = true; double score = 0;
@@ -26,14 +28,14 @@ public static class Ranking
         if (author.Count == 0 || !author.IsSubsetOf(words)) Reject("Author does not fully match");
         else score += 40;
         if (!string.Equals(release.Protocol, "torrent", StringComparison.OrdinalIgnoreCase)) Reject("Not a torrent");
-        if (Has(title, @"\b(bundle|collection|omnibus|box\s*set|books\s*\d+\s*[-–]\s*\d+)\b") && !Has(book.Title, @"\b(collection|omnibus|box\s*set)\b")) Reject("Multi-book pack needs manual handling");
+        if (release.IsCollection || IsCollection(title) && !IsCollection(book.Title)) Reject("Collection needs individual file selection");
         if (Has(title, @"\b(epub|mobi|azw3?|pdf)\b") && !Has(title, @"\b(m4b|mp3|audiobook|flac|opus)\b")) Reject("Looks like an ebook");
         var english = release.Language?.ToLowerInvariant() is "en" or "eng" or "english" || Has(title, @"\b(english|eng)\b");
         var foreign = release.Language is { Length: > 0 } && release.Language.ToLowerInvariant() is not ("en" or "eng" or "english") || Has(title, @"\b(german|deutsch|french|francais|dutch|nederlands|spanish|espanol|russian|italian|polish)\b");
         if (foreign) Reject("Non-English or conflicting language");
         else if (!english) Reject("English language not confirmed");
         else { score += 20; reasons.Add("English confirmed"); }
-        var dramatized = release.Narration == "dramatized" || Has(title, @"\b(dramati[sz]ed|full[ -]cast|graphic[ -]?audio|audio[ -]drama|audio immersion tunnel)\b");
+        var dramatized = release.Narration == "dramatized" || IsDramatized(title);
         if (book.Preferences.Narration == "standard" && dramatized) Reject("Dramatized edition excluded");
         if (book.Preferences.Narration == "dramatized" && !dramatized) Reject("Dramatized edition not confirmed");
         var unabridged = release.Abridgement == "unabridged" || Has(title, @"\bunabridged\b");

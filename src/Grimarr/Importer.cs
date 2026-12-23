@@ -50,7 +50,11 @@ public sealed class Importer
     public async Task<string> Import(Settings settings, Book book, string remotePath, CancellationToken ct)
     {
         if (!Guid.TryParseExact(book.Id,"N",out _)) throw new InvalidOperationException("Invalid import identity.");
-        var source = MapPath(settings, remotePath); NoLinks(source); NoLinks(settings.LibraryRoot);
+        var selective=book.SelectedRelease?.IsCollection==true;
+        if(selective && (book.CollectionFiles.Length==0 || book.CollectionFiles.Any(f=>!CollectionMatching.SafeName(f) || !CollectionMatching.IsAudio(f))))
+            throw new InvalidOperationException("Collection import requires a valid selection of audiobook files.");
+        var source = selective ? null : MapPath(settings, remotePath);
+        if(source!=null)NoLinks(source); NoLinks(settings.LibraryRoot);
         if(!Directory.Exists(settings.LibraryRoot)) throw new InvalidOperationException("Library root does not exist. Check the Docker volume and Settings.");
         var final = Under(settings.LibraryRoot, Path.Combine(settings.LibraryRoot, Segment(book.Author), Segment(book.Title) + " [" + book.Id[..8] + "]"));
         NoLinks(final);
@@ -74,8 +78,8 @@ public sealed class Importer
             }
             throw new InvalidOperationException("Destination already exists and is not owned by this import.");
         }
-        if(!File.Exists(source) && !Directory.Exists(source)) throw new InvalidOperationException("Completed download is not visible to Grimarr. Check path mappings.");
-        if (Directory.Exists(source) && Path.GetFullPath(final).StartsWith(Path.GetFullPath(source).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.Ordinal)) throw new InvalidOperationException("Library must not be inside the downloaded book folder.");
+        if(!selective && !File.Exists(source) && !Directory.Exists(source)) throw new InvalidOperationException("Completed download is not visible to Grimarr. Check path mappings.");
+        if (source!=null && Directory.Exists(source) && Path.GetFullPath(final).StartsWith(Path.GetFullPath(source).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.Ordinal)) throw new InvalidOperationException("Library must not be inside the downloaded book folder.");
         // Stage alongside the library, on the same filesystem, outside the ABS library watcher.
         var parent = Directory.GetParent(Path.GetFullPath(settings.LibraryRoot))?.FullName ?? throw new InvalidOperationException("Library root cannot be the filesystem root.");
         var stagingRoot=Path.Combine(parent,".grimarr-staging");
@@ -83,15 +87,24 @@ public sealed class Importer
         // Never reuse partial copies or files no longer present in the source on a retry.
         if (Directory.Exists(stage)) { _=SafeFiles(stage).ToList(); Directory.Delete(stage,true); }
         Directory.CreateDirectory(stage);
-        var paths = File.Exists(source) ? new List<string> { source } : SafeFiles(source).ToList();
+        var paths = selective ? book.CollectionFiles.Select(name=>MapPath(settings,remotePath.TrimEnd('/','\\')+"/"+name)).ToList()
+            : File.Exists(source) ? new List<string> { source! } : SafeFiles(source!).ToList();
+        if(selective)foreach(var path in paths)
+        {
+            NoLinks(path);
+            if(!File.Exists(path))throw new InvalidOperationException("A selected collection file is missing. Check the download path and file selection.");
+        }
         var audio = paths.Where(p => AudioExtensions.Contains(Path.GetExtension(p))).ToList();
         if(audio.Count == 0) throw new InvalidOperationException("No supported audio files found. Archives must be unpacked manually.");
         foreach(var file in audio) await ValidateAudio(file, ct);
         var files = paths.Where(p => AudioExtensions.Contains(Path.GetExtension(p)) || (!ImportMetadata.HasAppleCover(book) && (Path.GetExtension(p).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png"))).ToList();
+        var numberFiles=selective && files.Select(Path.GetFileName).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=files.Count;
+        var fileNumber=0;
         foreach(var file in files)
         {
             ct.ThrowIfCancellationRequested();
-            var relative = File.Exists(source) ? Path.GetFileName(source) : Path.GetRelativePath(source,file);
+            var relative = selective ? Path.GetFileName(file) : File.Exists(source) ? Path.GetFileName(source) : Path.GetRelativePath(source!,file);
+            if(numberFiles)relative=$"{++fileNumber:D5} - {relative}";
             var target = Under(stage, Path.Combine(stage,relative)); NoLinks(target);
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             if(File.Exists(target)) File.Delete(target); // Only a file inside this book's private staging folder.

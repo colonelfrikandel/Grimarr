@@ -102,7 +102,7 @@ function App() {
     );
   if (!session) return <Login notice={sessionNotice} onLogin={() => {setSessionNotice("");setSession(true);}} />;
   const downloading = books.filter((b) =>
-    ["queued", "downloading", "download-failed", "import-pending", "import-failed", "scan-pending", "indexing", "library-review"].includes(b.status),
+    ["queued", "downloading", "download-failed", "import-pending", "import-failed", "scan-pending", "indexing", "library-review", "collection-review"].includes(b.status),
   );
   const visible = books
     .filter(
@@ -116,7 +116,7 @@ function App() {
             ? !b.suspended
             : filter === "available"
               ? b.status === "available"
-              : ["queued", "downloading", "download-failed", "import-pending", "import-failed", "scan-pending", "indexing", "library-review"].includes(b.status))),
+              : ["queued", "downloading", "download-failed", "import-pending", "import-failed", "scan-pending", "indexing", "library-review", "collection-review"].includes(b.status))),
     )
     .sort((a, b) =>
       sort === "author"
@@ -422,6 +422,7 @@ function statusLabel(status: string, confirmed = true) {
         "scan-pending": "Import complete",
         indexing: "Waiting for indexing",
         "library-review": "Review existing book",
+        "collection-review": "Choose collection files",
         available: "On your shelf",
       } as Record<string, string>
     )[status] || status
@@ -824,6 +825,7 @@ async function readQuickTorrent(file: File | null): Promise<string> {
 }
 type QuickSuggestion = { title: string; author: string; displayName: string; notice: string };
 function QuickAddForm({ automationEnabled, added }: { automationEnabled: boolean; added: (book: Book) => Promise<void> }) {
+  const [isCollection,setIsCollection]=useState(false);
   const [title, setTitle] = useState(""), [author, setAuthor] = useState(""),
     [source, setSource] = useState(""), [kind, setKind] = useState<"link" | "file">("link"),
     [file, setFile] = useState<File | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState("");
@@ -872,7 +874,7 @@ function QuickAddForm({ automationEnabled, added }: { automationEnabled: boolean
     event.preventDefault(); setBusy(true); setError("");
     try {
       const torrentBase64 = kind === "file" ? await readQuickTorrent(file) : undefined;
-      await added(await api<Book>("/books/quick-add", "POST", { title, author, source: kind === "link" ? source.trim() : undefined, torrentBase64, catalogSelectionId: selectedCatalog?.selectionId }));
+      await added(await api<Book>("/books/quick-add", "POST", { title, author, source: kind === "link" ? source.trim() : undefined, torrentBase64, catalogSelectionId: selectedCatalog?.selectionId,isCollection }));
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }}>
     <p className="muted">Already found a release? Add its info hash, magnet link, or torrent file directly.</p>
@@ -889,6 +891,7 @@ function QuickAddForm({ automationEnabled, added }: { automationEnabled: boolean
       <Field label="Book title"><input required maxLength={250} value={title} onChange={e => { titleEdited.current = true; setTitle(e.target.value); }} /></Field>
       <Field label="Author"><input required maxLength={200} value={author} onChange={e => { authorEdited.current = true; setAuthor(e.target.value); }} /></Field>
     </div>
+    <label className="check-row"><input type="checkbox" checked={isCollection} onChange={e=>setIsCollection(e.target.checked)} /><span><strong>Download from a collection</strong><small>Choose the audio files belonging to this book before downloading.</small></span></label>
     <section className="quick-catalog" aria-label="Apple Books matching">
       <h3>Find the right Apple Books edition</h3>
       <p className="helper">Optional: look up the detected or corrected title and author, then choose a cover and book details. Nothing is added until you confirm.</p>
@@ -938,6 +941,10 @@ function BookModal({
     [deleteFromAudiobookshelf, setDeleteFromAudiobookshelf] = useState(false),
     [searchQuery, setSearchQuery] = useState(`${book.title.split(":")[0].replace(/\s*\([^)]*\)\s*$/, "").trim()} ${book.author}`);
   const manual = settings.manualSelection && (book.status === "wanted" || book.status === "available");
+  const [fileChoices,setFileChoices]=useState<number[]>([]);
+  const [fileFilter,setFileFilter]=useState("");
+  useEffect(()=>{setFileChoices([]);setFileFilter("");},[book.torrentHash]);
+  const visibleFiles=book.collectionOptions?.filter(f=>f.name.toLowerCase().includes(fileFilter.toLowerCase()))||[];
   const act = async (path: string, method = "POST", body?: unknown) => {
     setBusy(true);
     setError("");
@@ -964,6 +971,21 @@ function BookModal({
         {book.selectedRelease && <small>{book.selectedRelease.title}</small>}
       </div>
       {(["queued","downloading","download-failed"].includes(book.status)) && <DownloadDiagnostics book={book} monitoringPaused={book.suspended||!settings.automationEnabled} busy={busy} refresh={()=>act(`/books/${book.id}/diagnostics`)} />}
+      {book.status === "collection-review" && <section className="library-review" aria-label="Collection files">
+        <h3>Choose audio files</h3>
+        <p className="helper">Select the complete audiobook, including all chapters for the edition you want. Previously selected files in this torrent are retained.</p>
+        <Field label="Filter files"><input value={fileFilter} onChange={e=>setFileFilter(e.target.value)} placeholder="Title, narrator or format" /></Field>
+        <div className="modal-actions"><button className="secondary" disabled={!fileFilter.trim()||!visibleFiles.length} onClick={()=>setFileChoices(previous=>[...new Set([...previous,...visibleFiles.map(f=>f.index)])])}>Select filtered files ({visibleFiles.length})</button><button className="secondary" disabled={!fileChoices.length} onClick={()=>setFileChoices([])}>Clear selection</button></div>
+        <div className="collection-files">
+          {visibleFiles.map(f=><label className="check-row" key={f.index}>
+            <input type="checkbox" checked={fileChoices.includes(f.index)} onChange={e=>setFileChoices(previous=>e.target.checked?[...previous,f.index]:previous.filter(i=>i!==f.index))} />
+            <span><strong>{f.name}</strong><small>{(f.size/1048576).toFixed(1)} MB{f.progress>=1?" · Downloaded":""}</small></span>
+          </label>)}
+        </div>
+        <div className="modal-actions"><button className="primary" disabled={busy||fileChoices.length===0} onClick={()=>act(`/books/${book.id}/collection-review`,"POST",{indexes:fileChoices})}>Download selected files ({fileChoices.length})</button>
+          <button className="secondary" disabled={busy} onClick={()=>act(`/books/${book.id}/collection-review`,"POST",{skip:true})}>Skip collection</button></div>
+      </section>}
+      {!!book.collectionFiles?.length && <details><summary>Selected audiobook files ({book.collectionFiles.length})</summary><ul>{book.collectionFiles.map(file=><li key={file}>{file}</li>)}</ul></details>}
       {book.status === "library-review" && <section className="library-review" aria-label="Existing Audiobookshelf matches">
         <h3>Review existing audiobooks</h3>
         <p className="helper">Downloads are held. Similar titles can be different books or recordings. Choose the existing item you want, or explicitly download another copy.</p>
@@ -1086,6 +1108,7 @@ function BookModal({
           <Field label="Release search">
             <input value={searchQuery} maxLength={500} onChange={(e) => setSearchQuery(e.target.value)} />
           </Field>
+          {settings.searchCollections && <button className="secondary" disabled={busy} onClick={()=>setSearchQuery(book.author)}>Use author name for collection search</button>}
         </>
       )}
       <button
@@ -1127,7 +1150,7 @@ function BookModal({
                 <span
                   className={"badge " + (r.eligible ? "available" : "wanted")}
                 >
-                  {r.alreadyTracked ? "Already in library" : r.eligible ? `Eligible · ${r.score}` : manual && r.canSelect ? "Review match warnings" : "Rejected"}
+                  {r.release.isCollection ? "Collection · Select files" : r.alreadyTracked ? "Already in library" : r.eligible ? `Eligible · ${r.score}` : manual && r.canSelect ? "Review match warnings" : "Rejected"}
                 </span>
                 <small>
                   {r.release.indexer} ·{" "}
@@ -1582,6 +1605,7 @@ function SettingsPage({ onSaved }: { onSaved: () => Promise<void> }) {
               <small>On: new books wait for you to choose one or more downloads. Off: automatically download the best eligible match.</small>
             </span>
           </label>
+          <label className="automation-toggle"><input type="checkbox" checked={value.searchCollections} onChange={e=>change("searchCollections",e.target.checked)} /><span><strong>Search collections</strong><small>Search author collections when a standalone edition is unavailable and reuse collections already in qBittorrent.</small></span></label>
           <label className="automation-toggle">
             <input
               type="checkbox"

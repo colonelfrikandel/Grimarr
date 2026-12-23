@@ -17,6 +17,7 @@
 - **Two ways to add books.** Search with Prowlarr, or paste an info hash/magnet or upload a torrent with Quick Add.
 - **Metadata you can review.** Detect title/author, choose an Apple Books edition, and import its cover, description and tags.
 - **Your release, your choice.** Automatic matching or manual selection, with narration, edition and seeder preferences.
+- **Collection downloads.** Select individual audiobooks from author or series collections and reuse the same torrent for future books.
 - **Recovery built in.** Persistent progress, failed-release history, import retries and optional replacements.
 - **A confirmed place on your shelf.** Review duplicates and verify Audiobookshelf indexing after import.
 
@@ -45,6 +46,6 @@ Already running Grimarr? Read [updating and maintenance](docs/maintenance.md) an
 
 ## Release status
 
-**1.0.0-rc.4 is a release candidate.** GitHub Actions, live-service checks and the fresh security scans are recorded in [release status](docs/release-status.md). Broader beta/storage coverage and whole-system recovery remain before stable promotion. Pure v2 torrents, archive extraction, book-pack splitting and quality upgrades are not supported; see [current limits](docs/usage.md#limits).
+**1.0.0-rc.4 is a release candidate.** GitHub Actions, live-service checks and the fresh security scans are recorded in [release status](docs/release-status.md). Broader beta/storage coverage and whole-system recovery remain before stable promotion. Pure v2 torrents, archive extraction, splitting individual audio files and quality upgrades are not supported; see [current limits](docs/usage.md#limits).
 
 See the [changelog](CHANGELOG.md), [security policy](SECURITY.md) and [third-party notices](THIRD_PARTY_NOTICES.md). Grimarr is independent of Servarr and licensed under [GPL-3.0](LICENSE).

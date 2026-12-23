@@ -19,6 +19,7 @@ public sealed class Store
         using var cmd = db.CreateCommand();
         cmd.CommandText = "PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY, json TEXT NOT NULL); CREATE TABLE IF NOT EXISTS books (id TEXT PRIMARY KEY, json TEXT NOT NULL); CREATE TABLE IF NOT EXISTS activity (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, bookId TEXT NOT NULL, title TEXT NOT NULL, message TEXT NOT NULL); CREATE TABLE IF NOT EXISTS security_migrations (id TEXT PRIMARY KEY);";
         cmd.ExecuteNonQuery();
+        Write("CREATE TABLE IF NOT EXISTS collections (hash TEXT PRIMARY KEY, json TEXT NOT NULL)");
         using var marker=db.CreateCommand();marker.CommandText="SELECT count(*) FROM security_migrations WHERE id='private-identifiers-v1'";
         if((long)marker.ExecuteScalar()! == 0)
         {
@@ -45,6 +46,8 @@ public sealed class Store
     private Book EncodeBook(Book book)=>book with { SelectedRelease=book.SelectedRelease==null ? null : Encode(book.SelectedRelease),FailedReleases=book.FailedReleases.Select(f=>f with {Guid=Protect(f.Guid)}).ToList() };
     private Book DecodeBook(Book book)=>book with { SelectedRelease=book.SelectedRelease==null ? null : Decode(book.SelectedRelease),FailedReleases=book.FailedReleases.Select(f=>f with {Guid=Unprotect(f.Guid)}).ToList() };
     public List<Book> Books() => Read<Book>("SELECT json FROM books").Select(DecodeBook).OrderByDescending(b => b.AddedAt).ToList();
+    public List<CollectionSource> Collections() => Read<CollectionSource>("SELECT json FROM collections").Select(c=>c with { Release=Decode(c.Release) }).ToList();
+    public void Save(CollectionSource collection) => Write("INSERT INTO collections VALUES ($hash,$json) ON CONFLICT(hash) DO UPDATE SET json=$json",("$hash",collection.Hash),("$json",JsonSerializer.Serialize(collection with { Release=Encode(collection.Release) },Json)));
     private List<T> Read<T>(string sql)
     {
         using var db = Open(); using var cmd = db.CreateCommand(); cmd.CommandText = sql;

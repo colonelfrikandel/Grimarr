@@ -24,6 +24,7 @@ jobs:
       - run: mkdir -p src/Grimarr/wwwroot && cp -r frontend/dist/. src/Grimarr/wwwroot/
       - run: node tests/integration.mjs
       - run: node tests/manual-selection.mjs
+      - run: node tests/collections.mjs
       - run: node tests/recovery.mjs
       - run: node tests/quick-add.mjs
       - run: node tests/library-availability.mjs

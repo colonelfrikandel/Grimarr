@@ -33,7 +33,7 @@ public sealed class Integrations : IDisposable
             Protocol = r.TryGetProperty("protocol", out var protocol) && protocol.ValueKind == JsonValueKind.Number ? (protocol.GetInt32() == 2 ? "torrent" : "usenet") : Text(r,"protocol"),
             DownloadUrl = Text(r,"downloadUrl"), MagnetUrl = Text(r,"magnetUrl"), InfoHash = Text(r,"infoHash"), Seeders = Number(r,"seeders"),
             Size = r.TryGetProperty("size", out var size) && size.ValueKind == JsonValueKind.Number && size.TryGetInt64(out var bytes) ? bytes : 0
-        }).ToList();
+        }).Select(r => r with { IsCollection=Ranking.IsCollection(r.Title) }).ToList();
         if (!manual) await audiobookBay.Enrich(book, releases, ct);
         else for (int i = 0; i < releases.Count; i++)
             if (AudiobookBay.IsDetailUrl(releases[i].Guid)) releases[i] = releases[i] with { Seeders = 0, SeedersKnown = false };
@@ -185,7 +185,7 @@ public sealed class Qbit(HttpClient client) : IDisposable
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
         return doc.RootElement.EnumerateArray().Select(x => x.Clone()).ToArray();
     }
-    public async Task Add(Settings settings, Book book, byte[]? torrent, string? magnet, CancellationToken ct)
+    public async Task Add(Settings settings, Book book, byte[]? torrent, string? magnet, CancellationToken ct, bool collection=false)
     {
         using var content = new MultipartFormDataContent();
         if (torrent != null) content.Add(new ByteArrayContent(torrent), "torrents", "audiobook.torrent");
@@ -193,8 +193,50 @@ public sealed class Qbit(HttpClient client) : IDisposable
         content.Add(new StringContent("grimarr"), "category");
         content.Add(new StringContent("grimarr-" + book.Id), "tags");
         content.Add(new StringContent("false"), "autoTMM");
+        if (collection)
+        {
+            if (torrent == null)
+            {
+                var version=(await client.GetStringAsync("api/v2/app/version",ct)).TrimStart('v');
+                if (!Version.TryParse(version.Split('-')[0],out var parsed) || parsed.Major<5)
+                    throw new InvalidOperationException("Collection magnets require qBittorrent 5 or later. Use a .torrent file or upgrade qBittorrent.");
+                content.Add(new StringContent("MetadataReceived"), "stopCondition");
+                content.Add(new StringContent("false"), "stopped");
+            }
+            else
+            {
+                content.Add(new StringContent("true"), "stopped");
+                content.Add(new StringContent("true"), "paused");
+            }
+            content.Add(new StringContent("Original"), "contentLayout");
+        }
         if (!string.IsNullOrWhiteSpace(settings.QbitSavePath)) content.Add(new StringContent(settings.QbitSavePath), "savepath");
         using var response = await client.PostAsync("api/v2/torrents/add", content, ct); response.EnsureSuccessStatusCode();
         if ((await response.Content.ReadAsStringAsync(ct)).Trim() != "Ok.") throw new InvalidOperationException("qBittorrent did not accept the torrent.");
+    }
+    public async Task<TorrentFile[]> Files(string hash, CancellationToken ct)
+    {
+        using var response=await client.GetAsync("api/v2/torrents/files?hash="+Uri.EscapeDataString(hash),ct);
+        response.EnsureSuccessStatusCode();
+        using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        return json.RootElement.EnumerateArray().Select(f=>new TorrentFile(f.GetProperty("index").GetInt32(),f.GetProperty("name").GetString()!,f.GetProperty("size").GetInt64(),f.GetProperty("progress").GetDouble(),f.GetProperty("priority").GetInt32())).ToArray();
+    }
+    public async Task SetPriority(string hash, IEnumerable<int> indexes, int priority, CancellationToken ct)
+    {
+        foreach(var batch in indexes.Chunk(200))
+        {
+            using var response=await client.PostAsync("api/v2/torrents/filePrio",new FormUrlEncodedContent(new Dictionary<string,string>{{"hash",hash},{"id",string.Join('|',batch)},{"priority",priority.ToString()}}),ct);
+            response.EnsureSuccessStatusCode();
+        }
+    }
+    public async Task Start(string hash,CancellationToken ct)
+    {
+        using var response=await client.PostAsync("api/v2/torrents/start",new FormUrlEncodedContent(new Dictionary<string,string>{{"hashes",hash}}),ct);
+        if(response.StatusCode==HttpStatusCode.NotFound)
+        {
+            using var legacy=await client.PostAsync("api/v2/torrents/resume",new FormUrlEncodedContent(new Dictionary<string,string>{{"hashes",hash}}),ct);
+            legacy.EnsureSuccessStatusCode();
+        }
+        else response.EnsureSuccessStatusCode();
     }
 }

@@ -1,6 +1,6 @@
 namespace Grimarr;
 
-public sealed class Workflow(Store store, Integrations integrations, Importer importer, IConfiguration? configuration = null)
+public sealed partial class Workflow(Store store, Integrations integrations, Importer importer, IConfiguration? configuration = null)
 {
     public SemaphoreSlim Gate { get; } = new(1,1);
     private readonly Dictionary<string, (string BookId, Release Release, DateTimeOffset Expires)> choices = new();
@@ -48,6 +48,7 @@ public sealed class Workflow(Store store, Integrations integrations, Importer im
         book.AcquisitionMode="prowlarr";
         book.FailureReason=null; book.MissingSince=null; book.LastProgressAt=null; book.LastDownloadCheck=null;
         book.DownloadPath=null; book.NextSearch=DateTimeOffset.MinValue; book.Suspended=false;
+        book.CollectionFiles=[];book.CollectionOptions=[];book.CollectionManualReview=false;
         book.Message="Searching for a replacement; failed releases remain blocked. Existing torrents and files are untouched.";
         store.Save(book); store.Log(book,book.Message);
     }
@@ -95,11 +96,11 @@ public sealed class Workflow(Store store, Integrations integrations, Importer im
         book.NextSearch=DateTimeOffset.MinValue;store.Save(book);store.Log(book,book.Message);
     }
     public static bool CanChoose(Release release) => !string.IsNullOrWhiteSpace(release.Title) && release.Protocol.Equals("torrent",StringComparison.OrdinalIgnoreCase)
-        && release.Size > 0 && (!string.IsNullOrWhiteSpace(release.MagnetUrl) || !string.IsNullOrWhiteSpace(release.DownloadUrl) || AudiobookBay.IsDetailUrl(release.Guid));
+        && (release.Size > 0 || release.IsCollection) && (!string.IsNullOrWhiteSpace(release.MagnetUrl) || !string.IsNullOrWhiteSpace(release.DownloadUrl) || release.TorrentData!=null || AudiobookBay.IsDetailUrl(release.Guid));
     // Called under Gate: choices stay server-side so clients cannot submit arbitrary download URLs.
     public async Task<List<ReleaseChoice>> SearchChoices(Book book, Settings settings, string? query, CancellationToken ct)
     {
-        var releases = await integrations.Search(settings,book,ct,query,manual:true);
+        var releases = await FindReleases(settings,book,ct,query,manual:true);
         foreach (var id in choices.Where(c=>c.Value.Expires <= DateTimeOffset.UtcNow).Select(c=>c.Key).ToArray()) choices.Remove(id);
         if (choices.Count + releases.Count > 1000) choices.Clear();
         var result = new List<ReleaseChoice>();
@@ -110,7 +111,7 @@ public sealed class Workflow(Store store, Integrations integrations, Importer im
             choices[id] = (book.Id,release,DateTimeOffset.UtcNow.AddMinutes(30));
             var alreadyTracked = tracked.Any(b=>(b.SelectedRelease!.Guid==release.Guid && b.SelectedRelease.IndexerId==release.IndexerId)
                 || (!string.IsNullOrEmpty(release.InfoHash) && (b.SelectedRelease.InfoHash==release.InfoHash || b.TorrentHash==release.InfoHash)));
-            result.Add(new(id,Rank(book,release),alreadyTracked));
+            result.Add(new(id,Rank(book,release),alreadyTracked && !release.IsCollection));
         }
         return result.OrderByDescending(c=>c.Ranked.Eligible).ThenByDescending(c=>c.Ranked.Score).ToList();
     }
@@ -129,7 +130,15 @@ public sealed class Workflow(Store store, Integrations integrations, Importer im
             releases.Add(choice.Release);
         }
         if (releases.Select(r=>(r.IndexerId,r.Guid)).Distinct().Count() != releases.Count) throw new InvalidOperationException("The same release was selected more than once.");
-        await integrations.VerifyChoices(book,releases,ct);
+        if(releases.Any(r=>r.IsCollection) && releases.Count!=1)throw new InvalidOperationException("Choose one collection at a time to review its files.");
+        var knownCollections=store.Collections();
+        var unverified=releases.Where(r=>!r.IsCollection || !knownCollections.Any(c=>c.Hash.Equals(r.InfoHash,StringComparison.OrdinalIgnoreCase) && c.Release.Guid==r.Guid)).ToList();
+        await integrations.VerifyChoices(book,unverified,ct);
+        for(var i=0;i<releases.Count;i++)
+        {
+            var verified=unverified.FirstOrDefault(r=>r.Guid==releases[i].Guid && r.IndexerId==releases[i].IndexerId);
+            if(verified!=null)releases[i]=verified;
+        }
         if(!keepOriginal && !await CheckExisting(store.Settings(),book,ct))throw new InvalidOperationException("Possible existing audiobook found. Review existing-library matches before selecting downloads.");
         foreach (var release in releases)
             if (release.MetadataError is { Length: > 0 }) throw new InvalidOperationException(release.MetadataError);
@@ -140,8 +149,15 @@ public sealed class Workflow(Store store, Integrations integrations, Importer im
         if (hashes.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=hashes.Count) throw new InvalidOperationException("The selected results include the same torrent more than once.");
         var existing = store.Books().Where(b=>keepOriginal || b.Id!=book.Id).ToList();
         foreach (var release in releases)
-            if (existing.Any(b=>b.SelectedRelease is { } selected && ((selected.Guid==release.Guid && selected.IndexerId==release.IndexerId) || (!string.IsNullOrEmpty(release.InfoHash) && (selected.InfoHash==release.InfoHash || b.TorrentHash==release.InfoHash)))))
+            if (!release.IsCollection && existing.Any(b=>b.SelectedRelease is { } selected && ((selected.Guid==release.Guid && selected.IndexerId==release.IndexerId) || (!string.IsNullOrEmpty(release.InfoHash) && (selected.InfoHash==release.InfoHash || b.TorrentHash==release.InfoHash)))))
                 throw new InvalidOperationException("One selected release is already in your library.");
+        if(releases[0].IsCollection)
+        {
+            var selected=book with { Id=keepOriginal ? Guid.NewGuid().ToString("N") : book.Id, Status="queued",SelectedRelease=releases[0],TorrentHash=null,ImportedPath=null,DownloadPath=null,AudiobookshelfItemId=null,VerifiedLibraryId=null,Progress=0,CollectionFiles=[],CollectionOptions=[],CollectionManualReview=true,NextSearch=DateTimeOffset.MinValue,Message="Collection selected; retrieving file list" };
+            store.SaveSelection([selected]);
+            foreach(var id in choices.Where(c=>c.Value.BookId==book.Id).Select(c=>c.Key).ToArray()) choices.Remove(id);
+            return [selected];
+        }
         var selectedBooks = releases.Select((release,i)=>new Book {
             Id=i==0 && !keepOriginal ? book.Id : Guid.NewGuid().ToString("N"), Title=release.Title[..Math.Min(release.Title.Length,250)], Author=book.Author,
             Preferences=book.Preferences, Status="queued", Message="Manually selected; queued for download", SelectedRelease=release,
@@ -152,14 +168,14 @@ public sealed class Workflow(Store store, Integrations integrations, Importer im
         return selectedBooks;
     }
     public async Task<List<RankedRelease>> Search(Book book, Settings settings, CancellationToken ct) =>
-        (await integrations.Search(settings,book,ct)).Select(WithHash).Select(r => Rank(book,r)).OrderByDescending(r => r.Eligible).ThenByDescending(r => r.Score).ThenBy(r => r.Release.Guid,StringComparer.Ordinal).ToList();
+        (await FindReleases(settings,book,ct)).Select(WithHash).Select(r => Rank(book,r)).OrderByDescending(r => r.Eligible).ThenByDescending(r => r.Score).ThenBy(r => r.Release.Guid,StringComparer.Ordinal).ToList();
     public async Task Tick(CancellationToken ct)
     {
         await Gate.WaitAsync(ct);
         try
         {
             var settings = store.Settings(); if(!settings.AutomationEnabled) return;
-            foreach(var book in store.Books().Where(b => b.Status is not ("available" or "import-failed" or "library-review") && !b.Suspended))
+            foreach(var book in store.Books().Where(b => b.Status is not ("available" or "import-failed" or "library-review" or "collection-review") && !b.Suspended))
             {
                 if (book.Status == "download-failed")
                 {
@@ -189,6 +205,15 @@ public sealed class Workflow(Store store, Integrations integrations, Importer im
             using var qbit=await integrations.Qbittorrent(store.Settings(),ct);
             var torrents=await qbit.Info(book.TorrentHash,ct);var now=DateTimeOffset.UtcNow;
             book.DownloadHealth=torrents.Length==0 ? DownloadHealth.Missing(now,book.MissingSince is {} since && now-since>=TimeSpan.FromMinutes(2)) : DownloadHealth.Sample(torrents[0],now);
+            if(torrents.Length>0 && book.SelectedRelease?.IsCollection==true && book.CollectionFiles.Length>0)
+            {
+                var files=(await qbit.Files(book.TorrentHash,ct)).Where(f=>book.CollectionFiles.Contains(f.Name)).ToArray();
+                if(files.Length==book.CollectionFiles.Length && files.Sum(f=>(double)f.Size)>0)
+                {
+                    var progress=files.Sum(f=>f.Progress*f.Size)/files.Sum(f=>(double)f.Size);
+                    book.DownloadHealth=book.DownloadHealth with { Progress=progress,Summary="Selected audiobook files: "+progress.ToString("P0") };
+                }
+            }
         }
         catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
         catch(Exception){book.DownloadHealth=DownloadHealth.Unavailable(DateTimeOffset.UtcNow,book.DownloadHealth);}
@@ -201,6 +226,7 @@ public sealed class Workflow(Store store, Integrations integrations, Importer im
         if(book.Status is "wanted" or "queued" && book.TorrentHash==null && !await CheckExisting(settings,book,ct))return;
         if(book.Status == "wanted")
         {
+            if (!settings.ManualSelection && settings.SearchCollections && await ReuseCollection(settings,book,ct)) return;
             if (string.IsNullOrWhiteSpace(settings.Prowlarr.ApiKey))
             {
                 book.Message="Configure Prowlarr in Settings to search releases, or add a download with Quick Add.";
@@ -216,10 +242,20 @@ public sealed class Workflow(Store store, Integrations integrations, Importer im
             var best = releases.FirstOrDefault(r => r.Eligible);
             if(best == null)
             {
+                var collection=settings.SearchCollections ? releases.Select(r=>r.Release).FirstOrDefault(r=>CollectionCandidate(book,r)) : null;
+                if(collection!=null)
+                {
+                    book.SelectedRelease=collection;book.Status="queued";book.Message="Collection found; retrieving its file list";store.Save(book);return;
+                }
                 book.Message = releases.Count == 0 ? "No releases found. Monitoring for new releases." : "No confirmed match. Review release reasons or adjust edition preferences.";
                 book.NextSearch = DateTimeOffset.UtcNow.AddMinutes(settings.SearchIntervalMinutes); store.Save(book); store.Log(book,book.Message); return;
             }
             book.SelectedRelease = best.Release; book.Status = "queued"; book.Message = "Preparing selected release"; store.Save(book);
+        }
+        if(book.SelectedRelease?.IsCollection==true && book.Status is "queued" or "downloading")
+        {
+            await AdvanceCollection(settings,book,ct);
+            if(book.Status!="import-pending")return;
         }
         if(book.Status == "queued")
         {
