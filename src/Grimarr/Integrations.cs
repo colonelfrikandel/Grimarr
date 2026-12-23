@@ -33,13 +33,21 @@ public sealed class Integrations : IDisposable
             Protocol = r.TryGetProperty("protocol", out var protocol) && protocol.ValueKind == JsonValueKind.Number ? (protocol.GetInt32() == 2 ? "torrent" : "usenet") : Text(r,"protocol"),
             DownloadUrl = Text(r,"downloadUrl"), MagnetUrl = Text(r,"magnetUrl"), InfoHash = Text(r,"infoHash"), Seeders = Number(r,"seeders"),
             Size = r.TryGetProperty("size", out var size) && size.ValueKind == JsonValueKind.Number && size.TryGetInt64(out var bytes) ? bytes : 0
-        }).Select(r => r with { IsCollection=Ranking.IsCollection(r.Title) }).ToList();
+        }).Select(r => NormalizeSearchRelease(r with { IsCollection=Ranking.IsCollection(r.Title) })).ToList();
         if (!manual) await audiobookBay.Enrich(book, releases, ct);
         else for (int i = 0; i < releases.Count; i++)
             if (AudiobookBay.IsDetailUrl(releases[i].Guid)) releases[i] = releases[i] with { Seeders = 0, SeedersKnown = false };
         return releases;
     }
     public Task VerifyChoices(Book book, List<Release> releases, CancellationToken ct) => audiobookBay.Enrich(book, releases, ct, manual: true);
+    public static Release NormalizeSearchRelease(Release release)
+    {
+        // Prowlarr may return its own HTTP download proxy in the magnetUrl field.
+        // Prepare validates the proxy origin before opening it and validates any returned magnet.
+        if(Uri.TryCreate(release.MagnetUrl,UriKind.Absolute,out var proxy) && proxy.Scheme is "http" or "https")
+            return release with { DownloadUrl=string.IsNullOrWhiteSpace(release.DownloadUrl) ? release.MagnetUrl : release.DownloadUrl,MagnetUrl=null };
+        return release;
+    }
     public async Task<JsonElement> Libraries(Settings settings, CancellationToken ct)
     {
         using var client = Client(settings.Audiobookshelf, "bearer");
@@ -145,6 +153,7 @@ public sealed class Integrations : IDisposable
     }
     public async Task<(string Hash, byte[]? Torrent, string? Magnet)> Prepare(Settings settings, Release release, CancellationToken ct)
     {
+        release=NormalizeSearchRelease(release);
         if (release.TorrentData != null)
         {
             var uploaded=Convert.FromBase64String(release.TorrentData);

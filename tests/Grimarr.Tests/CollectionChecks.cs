@@ -15,6 +15,11 @@ static class CollectionChecks
         var image=new TorrentFile(3,"Author Collection/cover.jpg",100,0,1);
         TorrentFile[] files=[standard,dramatized,other,image];
         check("Author pack titles are detected",Ranking.IsCollection(release.Title) && Ranking.IsCollection("Brandon Sanderson All Books"));
+        var proxy="http://prowlarr:9696/2/download?link=fixture";
+        var wrapped=Integrations.NormalizeSearchRelease(release with { MagnetUrl=proxy });
+        check("Prowlarr HTTP magnet proxy is treated as a download URL",wrapped.DownloadUrl==proxy && wrapped.MagnetUrl==null);
+        var magnet="magnet:?xt=urn:btih:"+hash;
+        check("Direct magnet remains available for identity validation",Integrations.NormalizeSearchRelease(release with { MagnetUrl=magnet }).MagnetUrl==magnet);
         check("Collection matching selects standard edition and excludes dramatized audio",CollectionMatching.Suggest(book,release,files).SequenceEqual([standard.Name]));
         check("Collection matching respects dramatized preference",CollectionMatching.Suggest(book with { Preferences=new(Narration:"dramatized") },release,files).SequenceEqual([dramatized.Name]));
         check("Multiple eligible recordings require review",CollectionMatching.Suggest(book with { Preferences=new(Narration:"either") },release,files).Length==0);

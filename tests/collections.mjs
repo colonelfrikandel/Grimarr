@@ -27,8 +27,9 @@ const mock=http.createServer(async(req,res)=>{
   if(url.pathname==='/api/libraries/fixture/scan')return json({success:true});
   if(url.pathname==='/api/v1/search'){
     const query=url.searchParams.get('query');searches.push(query);
-    return json(query===author?[{guid:'collection-fixture',title:`${author} Audiobook Collection English Unabridged`,indexer:'Fixture',indexerId:1,protocol:'torrent',size:4*audio.length,seeders:20,magnetUrl:`magnet:?xt=urn:btih:${hash}`}]:[]);
+    return json(query===author?[{guid:'collection-fixture',title:`${author} Audiobook Collection English Unabridged`,indexer:'Fixture',indexerId:1,protocol:'torrent',size:4*audio.length,seeders:20,infoHash:hash,magnetUrl:`http://127.0.0.1:${mock.address().port}/2/download`}]:[]);
   }
+  if(url.pathname==='/2/download'){res.statusCode=302;res.setHeader('Location',`magnet:?xt=urn:btih:${hash}`);return res.end();}
   if(url.pathname==='/api/v2/torrents/add'){
     assert(body.includes('MetadataReceived'));assert(body.includes(hash));adds++;added=true;return res.end('Ok.');
   }
