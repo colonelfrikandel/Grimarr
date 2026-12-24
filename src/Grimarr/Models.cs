@@ -20,6 +20,7 @@ public record Settings
     public int SearchIntervalMinutes { get; init; } = 360;
     public bool AutomationEnabled { get; init; }
     public bool ManualSelection { get; init; }
+    public bool SearchCollections { get; init; } = true;
     public bool AutomaticFailedDownloadRecovery { get; init; }
     public int StallTimeoutMinutes { get; init; } = 1440;
 }
@@ -48,23 +49,30 @@ public record Book
     public bool Suspended { get; set; }
     public string? TorrentHash { get; set; }
     public Release? SelectedRelease { get; set; }
+    public TorrentFile[] CollectionOptions { get; set; } = [];
+    public string[] CollectionFiles { get; set; } = [];
+    public bool CollectionManualReview { get; set; }
     public string? ImportedPath { get; set; }
     public string? DownloadPath { get; set; }
     public string? FailureReason { get; set; }
     public DateTimeOffset? MissingSince { get; set; }
     public DateTimeOffset? LastProgressAt { get; set; }
     public DateTimeOffset? LastDownloadCheck { get; set; }
+    public DownloadHealth? DownloadHealth { get; set; }
     public List<FailedRelease> FailedReleases { get; init; } = [];
     public DateTimeOffset AddedAt { get; init; } = DateTimeOffset.UtcNow;
     public DateTimeOffset NextSearch { get; set; } = DateTimeOffset.MinValue;
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool CanRemove => Status is "wanted" or "queued" or "library-review" && string.IsNullOrEmpty(TorrentHash) && string.IsNullOrEmpty(ImportedPath);
+    public bool CanRemove => true;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool CanSelectUnsubmitted => Status is "wanted" or "queued" or "library-review" && string.IsNullOrEmpty(TorrentHash) && string.IsNullOrEmpty(ImportedPath);
 }
 public record LibraryMatch(string Id,string Title,string Author,bool SameAuthor);
 // Never retain private download URLs in failure history.
 public record FailedRelease(string Guid, int IndexerId, string? InfoHash, string Title, string Reason, DateTimeOffset At, bool Blocked = true);
 public record Release
 {
+    public bool IsCollection { get; init; }
     public string Guid { get; init; } = "";
     public string Title { get; init; } = "";
     public string Indexer { get; init; } = "";
@@ -86,6 +94,8 @@ public record Release
     public int? RatingCount { get; init; }
     public string? RatingSource { get; init; }
 }
+public record TorrentFile(int Index, string Name, long Size, double Progress, int Priority);
+public record CollectionSource(string Hash, string Author, Release Release, bool NeedsSetup);
 public record RankedRelease(Release Release, double Score, bool Eligible, string[] Reasons);
 public record ReleaseChoice(string SelectionId, RankedRelease Ranked, bool AlreadyTracked);
 public record Activity(long Id, DateTimeOffset At, string BookId, string Title, string Message);

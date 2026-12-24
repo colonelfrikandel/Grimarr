@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="280" viewBox="0 0 1200 280" role="img" aria-labelledby="title description">
+  <title id="title">Grimarr</title>
+  <desc id="description">Your next listen, on your shelf. A self-hosted audiobook manager.</desc>
+  <defs>
+    <linearGradient id="background" x2="1" y2="1"><stop stop-color="#151923"/><stop offset="1" stop-color="#090b11"/></linearGradient>
+    <radialGradient id="glow"><stop stop-color="#8296e7" stop-opacity=".2"/><stop offset="1" stop-color="#8296e7" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect x="1" y="1" width="1198" height="278" rx="24" fill="url(#background)" stroke="#2b3041"/>
+  <ellipse cx="950" cy="40" rx="360" ry="260" fill="url(#glow)"/>
+  <g transform="translate(64 83)" fill="none" stroke="#acbaff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M0 4h35c12 0 19 6 21 12C58 10 65 4 77 4h35v91H77c-12 0-19 6-21 12-2-6-9-12-21-12H0Z"/>
+    <path d="M56 19v88M15 25h21M15 42h21M76 25h21M76 42h21" opacity=".8"/>
+  </g>
+  <text x="212" y="139" fill="#eef0fa" font-family="Segoe UI,DejaVu Sans,sans-serif" font-size="66" font-weight="700" letter-spacing="9">GRIMARR</text>
+  <text x="216" y="185" fill="#a9b8df" font-family="Segoe UI,DejaVu Sans,sans-serif" font-size="25">Your next listen, on your shelf.</text>
+  <g transform="translate(920 90)" stroke="#a9b8ff" stroke-width="3" stroke-linecap="round" opacity=".65">
+    <path d="M0 34v35M16 16v70M32 0v103M48 22v59M64 34v35M80 10v83M96 25v53M112 40v23"/>
+  </g>
+</svg>

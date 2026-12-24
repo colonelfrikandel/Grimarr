@@ -38,6 +38,8 @@ builder.Services.AddAuthorization();
 builder.Services.AddRateLimiter(options => {
     options.AddPolicy("login", context => RateLimitPartition.GetFixedWindowLimiter("owner-login", _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     options.AddPolicy("catalog", _ => RateLimitPartition.GetFixedWindowLimiter("apple-books", _ => new FixedWindowRateLimiterOptions { PermitLimit = 15, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.AddPolicy("password-change", _ => RateLimitPartition.GetFixedWindowLimiter("password-change", _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.AddPolicy("download-status", _ => RateLimitPartition.GetFixedWindowLimiter("download-status", _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     options.RejectionStatusCode=429;
 });
 builder.Services.AddSingleton<Store>(); builder.Services.AddSingleton<Integrations>(); builder.Services.AddSingleton<Importer>(); builder.Services.AddSingleton<AppleCatalog>(); builder.Services.AddSingleton<Workflow>(); builder.Services.AddHostedService<Worker>();
@@ -72,6 +74,21 @@ app.Use(async (context,next) => {
 });
 app.UseDefaultFiles(); app.UseStaticFiles(); app.UseAuthentication(); app.UseAuthorization(); app.UseRateLimiter();
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
+// Optional read-only aggregate metrics for dashboards such as Homepage.
+if (builder.Configuration.GetValue<bool>("GRIMARR_DASHBOARD_STATS"))
+{
+    app.MapGet("/api/dashboard/stats", (Store store) =>
+    {
+        var books = store.Books().ToArray();
+        return Results.Ok(new
+        {
+            available = books.Count(book => book.Status == "available" && book.AudiobookshelfItemId != null),
+            wanted = books.Count(book => book.Status is "wanted" or "library-review"),
+            queued = books.Count(book => book.Status is "queued" or "downloading" or "import-pending" or "scan-pending" or "indexing" or "collection-review"),
+            failed = books.Count(book => book.Status is "download-failed" or "import-failed")
+        });
+    });
+}
 app.MapPost("/api/login", async (LoginRequest input, HttpContext context, OwnerSession sessions) => {
     var version=sessions.LoginVersion(input.Password);
     if(version is null)return Results.Unauthorized();
@@ -79,6 +96,17 @@ app.MapPost("/api/login", async (LoginRequest input, HttpContext context, OwnerS
     return Results.Ok();
 }).RequireRateLimiting("login");
 var api = app.MapGroup("/api").RequireAuthorization();
+api.MapPost("/password", async (PasswordChangeRequest input,HttpContext context,OwnerSession sessions) => {
+    if(input.CurrentPassword is null || input.NewPassword is null || input.Confirmation is null)return Results.BadRequest(new {error="Enter the current password, new password and confirmation. Empty passwords are allowed."});
+    if(input.NewPassword!=input.Confirmation)return Results.BadRequest(new {error="New passwords do not match. Nothing was changed."});
+    if(!sessions.ChangePassword(input.CurrentPassword,input.NewPassword,context.User.FindFirstValue(AppSecurity.SessionClaim) ?? ""))return Results.BadRequest(new {error="Current password is incorrect or has changed. Nothing was saved."});
+    await context.SignOutAsync();return Results.Ok(new {message="Password updated. Sign in with your new password."});
+}).RequireRateLimiting("password-change");
+api.MapPost("/books/{id}/diagnostics", async (string id,Store store,Workflow workflow,CancellationToken ct) => {
+    await workflow.Gate.WaitAsync(ct);
+    try {var book=store.Books().FirstOrDefault(b=>b.Id==id);if(book==null)return Results.NotFound();await workflow.RefreshDiagnostics(book,ct);return Results.Ok(PublicBook(book));}
+    finally {workflow.Gate.Release();}
+}).RequireRateLimiting("download-status");
 api.MapGet("/system", () => {
     var build=typeof(Store).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute),false)
         .Cast<System.Reflection.AssemblyInformationalVersionAttribute>().Single().InformationalVersion.Split('+',2);
@@ -91,7 +119,7 @@ api.MapPut("/settings", async (Settings input, Store store, Workflow workflow, C
     await workflow.Gate.WaitAsync(ct);
     try {
         var old = store.Settings(); var settings = Merge(input,old); ValidateSettings(settings); store.Save(settings);
-        if (old.ManualSelection != settings.ManualSelection || (string.IsNullOrWhiteSpace(old.Prowlarr.ApiKey) && !string.IsNullOrWhiteSpace(settings.Prowlarr.ApiKey)))
+        if (old.ManualSelection != settings.ManualSelection || old.SearchCollections != settings.SearchCollections || (string.IsNullOrWhiteSpace(old.Prowlarr.ApiKey) && !string.IsNullOrWhiteSpace(settings.Prowlarr.ApiKey)))
             foreach (var book in store.Books().Where(b=>b.Status=="wanted")) { book.NextSearch=DateTimeOffset.MinValue; store.Save(book); }
         if (!old.AutomationEnabled && settings.AutomationEnabled)
             foreach (var book in store.Books().Where(b=>b.Status=="downloading")) { book.LastDownloadCheck=null; book.MissingSince=null; store.Save(book); }
@@ -135,7 +163,7 @@ api.MapPost("/books/quick-add", async (HttpContext context, Store store, Workflo
         if (books.Any(b=>b.Title.Equals(book.Title,StringComparison.OrdinalIgnoreCase) && b.Author.Equals(book.Author,StringComparison.OrdinalIgnoreCase)))
             return Results.Conflict(new { error="This book is already in your library. Open it to retry or choose a replacement." });
         var hash=book.SelectedRelease!.InfoHash!;
-        if (books.Any(b=>hash.Equals(b.TorrentHash,StringComparison.OrdinalIgnoreCase) || hash.Equals(b.SelectedRelease?.InfoHash,StringComparison.OrdinalIgnoreCase)))
+        if (!book.SelectedRelease!.IsCollection && books.Any(b=>hash.Equals(b.TorrentHash,StringComparison.OrdinalIgnoreCase) || hash.Equals(b.SelectedRelease?.InfoHash,StringComparison.OrdinalIgnoreCase)))
             return Results.Conflict(new { error="This torrent is already tracked by Grimarr." });
         store.Save(book);store.Log(book,"Added through Quick Add; exact release queued for download");return Results.Ok(PublicBook(book));
     }
@@ -153,12 +181,32 @@ api.MapPost("/books", async (BookInput input, Store store, Workflow workflow, Ap
     }
     finally { workflow.Gate.Release(); }
 });
-api.MapDelete("/books/{id}", async (string id, Store store, Workflow workflow, CancellationToken ct) => {
+api.MapDelete("/books/{id}", async (string id, bool? deleteFromAudiobookshelf, Store store, Workflow workflow, Integrations integrations, CancellationToken ct) => {
     await workflow.Gate.WaitAsync(ct);
     try {
         var book = store.Books().FirstOrDefault(b => b.Id == id);
         if (book == null) return Results.NotFound();
-        if (!book.CanRemove) return Results.Conflict(new { error = "This book has started downloading or importing. Pause monitoring instead." });
+        if (deleteFromAudiobookshelf == true)
+        {
+            if (string.IsNullOrEmpty(book.AudiobookshelfItemId) || string.IsNullOrEmpty(book.VerifiedLibraryId))
+                return Results.Conflict(new { error = "This book has no confirmed Audiobookshelf item to delete." });
+            if (store.Books().Any(other => other.Id != book.Id && other.AudiobookshelfItemId == book.AudiobookshelfItemId))
+                return Results.Conflict(new { error = "Another Grimarr entry references this Audiobookshelf item. Remove that entry first." });
+            // Hold the workflow gate for the external operation and keep the entry on failure.
+            await integrations.DeleteLibraryItem(store.Settings(), book, ct);
+            store.Log(book, "Confirmed Audiobookshelf item removed");
+        }
+        if (book.Status is "queued" or "downloading" or "download-failed" or "collection-review" && !string.IsNullOrEmpty(book.TorrentHash))
+        {
+            var shared = store.Books().Any(other => other.Id != book.Id &&
+                (book.TorrentHash.Equals(other.TorrentHash, StringComparison.OrdinalIgnoreCase) ||
+                 book.TorrentHash.Equals(other.SelectedRelease?.InfoHash, StringComparison.OrdinalIgnoreCase)));
+            if (!shared)
+            {
+                using var qbit = await integrations.Qbittorrent(store.Settings(), ct);
+                if (await qbit.RemoveOwnedTransfer(book, ct)) store.Log(book, "Removed unfinished qBittorrent transfer; source files retained");
+            }
+        }
         store.Remove(book);
         return Results.NoContent();
     }
@@ -177,6 +225,11 @@ api.MapPost("/books/{id}/library-review",async (string id,LibraryReviewInput inp
 api.MapPost("/books/{id}/replace", async (string id, Store store, Workflow workflow, CancellationToken ct) => {
     await workflow.Gate.WaitAsync(ct);
     try { var book=store.Books().FirstOrDefault(b=>b.Id==id); if(book==null) return Results.NotFound(); workflow.Replace(book); return Results.Ok(); }
+    finally { workflow.Gate.Release(); }
+});
+api.MapPost("/books/{id}/collection-review", async (string id, CollectionReviewInput input, Store store, Workflow workflow, CancellationToken ct) => {
+    await workflow.Gate.WaitAsync(ct);
+    try { var book=store.Books().FirstOrDefault(b=>b.Id==id);if(book==null)return Results.NotFound();await workflow.ReviewCollection(book,input.Indexes,input.Skip,ct);return Results.Ok(PublicBook(book)); }
     finally { workflow.Gate.Release(); }
 });
 api.MapPost("/books/{id}/clear-blocklist", async (string id, Store store, Workflow workflow, CancellationToken ct) => {
@@ -230,8 +283,8 @@ app.MapFallback("/api/{**path}", () => Results.NotFound());
 app.MapFallbackToFile("index.html");
 app.Run();
 
-static object PublicRelease(Release release) => new { release.Title, release.Indexer, release.Seeders, release.SeedersKnown, release.Size, release.ListenerRating, release.RatingCount, release.RatingSource };
-static object PublicBook(Book book) => new { book.Id, book.Title, book.Author, book.Cover, book.CatalogId, book.Description, book.PublishedDate, book.Genre, book.CatalogUrl, book.Preferences, book.Status, book.AcquisitionMode, book.Suspended, book.Message, book.Progress, book.TorrentHash, book.CanRemove, book.LibraryMatches,book.AudiobookshelfItemId,book.VerifiedLibraryId,selectedRelease = book.SelectedRelease == null ? null : PublicRelease(book.SelectedRelease), book.ImportedPath, book.AddedAt, book.NextSearch, book.FailureReason, failedReleases=book.FailedReleases.Select(f=>new { f.Title, f.Reason, f.At, f.Blocked, f.InfoHash }) };
+static object PublicRelease(Release release) => new { release.Title, release.Indexer, release.Seeders, release.SeedersKnown, release.Size, release.ListenerRating, release.RatingCount, release.RatingSource,release.IsCollection };
+static object PublicBook(Book book) => new { book.Id, book.Title, book.Author, book.Cover, book.CatalogId, book.Description, book.PublishedDate, book.Genre, book.CatalogUrl, book.Preferences, book.Status, book.AcquisitionMode, book.Suspended, book.Message, book.Progress, book.TorrentHash, book.CanRemove, book.LibraryMatches,book.AudiobookshelfItemId,book.VerifiedLibraryId,selectedRelease = book.SelectedRelease == null ? null : PublicRelease(book.SelectedRelease), book.ImportedPath, book.CollectionOptions, book.CollectionFiles, book.AddedAt, book.NextSearch, book.FailureReason, downloadHealth=book.Status is "queued" or "downloading" or "download-failed" ? book.DownloadHealth : null, failedReleases=book.FailedReleases.Select(f=>new { f.Title, f.Reason, f.At, f.Blocked, f.InfoHash }) };
 static object PublicSettings(Settings settings) => new { settings = settings with { Prowlarr = settings.Prowlarr with { ApiKey = "", Password = "" }, Qbittorrent = settings.Qbittorrent with { ApiKey = "", Password = "" }, Audiobookshelf = settings.Audiobookshelf with { ApiKey = "", Password = "" } }, secrets = new { prowlarr = settings.Prowlarr.ApiKey.Length > 0, qbittorrent = settings.Qbittorrent.Password.Length > 0, audiobookshelf = settings.Audiobookshelf.ApiKey.Length > 0 } };
 static Settings Merge(Settings input, Settings old) => input with {
     Prowlarr = input.Prowlarr with { ApiKey = string.IsNullOrEmpty(input.Prowlarr.ApiKey) ? old.Prowlarr.ApiKey : input.Prowlarr.ApiKey },
@@ -260,7 +313,9 @@ static void ValidateSettings(Settings settings)
     if(settings.AutomationEnabled && (string.IsNullOrWhiteSpace(settings.LibraryId) || string.IsNullOrWhiteSpace(settings.Audiobookshelf.ApiKey))) throw new InvalidOperationException("Configure Audiobookshelf credentials and select a library before enabling automation. Prowlarr is optional for Quick Add.");
 }
 record LoginRequest(string Password);
+record PasswordChangeRequest(string? CurrentPassword,string? NewPassword,string? Confirmation);
 record BookInput(string Title, string Author, string Cover = "", string CatalogId = "", Preferences? Preferences = null, string? CatalogSelectionId = null);
 record SelectionInput(string[] SelectionIds);
+record CollectionReviewInput(int[]? Indexes,bool Skip=false);
 record LibraryReviewInput(string Action,string? ItemId=null);
 public partial class Program { }

@@ -28,6 +28,14 @@ public sealed class OwnerSession
             return VersionFor(state);
         }
     }
+    public bool ChangePassword(string currentPassword,string nextPassword,string sessionVersion)
+    {
+        lock(gate)
+        {
+            var state=password.Current();
+            return AppSecurity.ValidSession(sessionVersion,VersionFor(state)) && password.TryChange(currentPassword,nextPassword,OwnerPassword.Fingerprint(state));
+        }
+    }
     private string VersionFor(OwnerPassword.HashState passwordState)
     {
         var fingerprint=OwnerPassword.Fingerprint(passwordState);

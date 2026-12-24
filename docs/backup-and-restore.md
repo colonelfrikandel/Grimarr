@@ -2,11 +2,11 @@
 
 The Linux host tool `scripts/config_backup.py` requires Python 3.10+ and Docker CLI access. It backs up the complete `/config` bind mount: SQLite database/WAL, encryption keys, session state and other config files. It does not back up audio, downloads, Audiobookshelf, Compose, `.env` or images. Keep separate private copies of those deployment files, a matching image, and your media/service backups. Only one Grimarr instance may write a config directory; coordinate other writers before taking a backup.
 
-Since 1.0.0-rc.2 the complete config also includes `owner-password.json`, the salted password hash. Restore it with the matching keys/session/database. The plaintext password is not needed in the current container environment; see [PASSWORDS.md](PASSWORDS.md) for initialization/reset. Historical pre-hash binaries still require their original environment password for rollback.
+Since 1.0.0-rc.2 the complete config also includes `owner-password.json`, the salted password hash. Restore it with the matching keys/session/database. The plaintext password is not needed in the current container environment; see [passwords.md](passwords.md) for initialization/reset. Historical pre-hash binaries still require their original environment password for rollback.
 
 ## Create and verify a backup
 
-Use the actual container name (`grimarr` by default; the custom alpha uses `grimarr-alpha`). Run as an operator who can read all config files and access Docker. Use a private existing backup directory outside `/config`:
+Use the actual container name (`grimarr` by default). Run as an operator who can read all config files and access Docker. Use a private existing backup directory outside `/config`:
 
 ```bash
 install -d -m 0700 "$HOME/grimarr-backups"
@@ -36,7 +36,7 @@ Config restoration does not rewind qBittorrent transfers or library files change
 
 ## Upgrade and roll back
 
-Build a distinct candidate image while the current instance runs. Pause automation, retain the exact old image, take a verified complete config backup, and preserve Compose/`.env` privately. Update only the Grimarr image/source reference; retain paths, IDs, ports, mounts, credentials and preferences. Start and verify health, books, settings and service connections, then restore your chosen automation state. See [UPDATE_AND_TEST.md](UPDATE_AND_TEST.md) for the custom alpha upgrade checklist.
+Build a distinct candidate image while the current instance runs. Pause automation, retain the exact old image, take a verified complete config backup, and preserve Compose/`.env` privately. Update only the Grimarr image/source reference; retain paths, IDs, ports, mounts, credentials and preferences. Start and verify health, books, settings and service connections, then restore your chosen automation state. See [maintenance](maintenance.md) for the upgrade checklist.
 
 For rollback, use the **old image plus its complete corresponding pre-upgrade config** in a fresh directory, with the saved deployment environment. Older binaries cannot decode identifiers encrypted by the security upgrade; an image-only rollback is insufficient. Keep the failed/newer config for diagnosis. Existing earlier operator tar backups remain usable through their documented manual full-config restoration; they are not the new manifest format and the tool deliberately refuses to treat them as verified archives.
 

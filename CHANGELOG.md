@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.0.0-rc.4 — 2026-12-21
+
+- Change the owner password in Settings with current-password verification, matching confirmation and immediate session revocation. Empty/short/Unicode passwords remain supported. CLI reset remains available.
+- Explain download metadata waits, peer shortages, queueing, pauses, file checks, missing files, storage errors, stalls and connection problems, with validated peer/speed/ETA/availability metrics and timestamps.
+- Refresh diagnostics without resubmitting/resuming transfers, advancing imports, changing failure policy or resetting recovery timers. Missing values remain unknown; older data is identified.
+- Coordinate CLI and web password writes atomically, and correct the Settings save bar's dark-theme contrast.
+
+## 1.0.0-rc.3 — 2026-12-20
+
+- Refresh the .NET/Ubuntu runtime and the pinned Trivy scanner against current security advisories.
+- Build release images with fresh base images and without cached OS upgrade layers.
+- Record scan/advisory database timestamps and remaining fixable findings in the release manifest.
+- Audit every npm severity in CI/image builds and explicitly report the transitive NuGet audit.
+- Simplify the GitHub README, organize detailed guides under docs, remove obsolete update/milestone documents and keep packaged guides linked for offline use.
+
 ## 1.0.0-rc.2 — 2026-11-23
 
 - Removed password length/composition restrictions, including empty and whitespace passwords, without trimming or normalization.
@@ -25,4 +40,4 @@ Back up the complete config, including encryption keys and session state, while 
 
 ### Known limits
 
-Only Linux/amd64 bind-mount deployments are included in this candidate's verified packaging matrix. Broader storage/version/platform coverage, public CI and off-host whole-system recovery remain outstanding. Runtime OS scans retain vendor-unfixed medium/low findings; consult the packaged report rather than treating the image as vulnerability-free. Hashes detect corruption and do not constitute a publisher signature. Torrent availability still depends on peers; audio validation does not verify an entire recording's identity or fully decode it. See README, SECURITY and RELEASE_STATUS for the complete scope.
+Only Linux/amd64 bind-mount deployments are included in this candidate's verified packaging matrix. Broader storage/version/platform coverage, public CI and off-host whole-system recovery remain outstanding. Runtime OS scans retain vendor-unfixed medium/low findings; consult the packaged report rather than treating the image as vulnerability-free. Hashes detect corruption and do not constitute a publisher signature. Torrent availability still depends on peers; audio validation does not verify an entire recording's identity or fully decode it. See README, SECURITY and [release status](docs/release-status.md) for the complete scope.

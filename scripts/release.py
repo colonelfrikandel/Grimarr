@@ -12,8 +12,17 @@ import subprocess
 import tarfile
 import tempfile
 
-SCANNER = 'aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb'
-ROOTS = {'.github', '.dockerignore', '.env.example', '.gitignore', 'BACKUP_AND_RESTORE.md', 'CHANGELOG.md', 'Dockerfile', 'LICENSE', 'PASSWORDS.md', 'README.md', 'RELEASE.md', 'RELEASE_STATUS.md', 'SECURITY.md', 'THIRD_PARTY_NOTICES.md', 'UPDATE_AND_TEST.md', 'VERSION', 'compose.yml', 'frontend', 'scripts', 'src', 'tests'}
+SCANNER = 'aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36'
+ROOTS = {'.github', '.dockerignore', '.env.example', '.gitignore', 'CHANGELOG.md', 'Dockerfile', 'LICENSE', 'README.md', 'SECURITY.md', 'THIRD_PARTY_NOTICES.md', 'VERSION', 'compose.yml', 'docs', 'frontend', 'scripts', 'src', 'tests'}
+DOCUMENTATION = {
+    'LICENSE': 'LICENSE', 'THIRD_PARTY_NOTICES.md': 'THIRD_PARTY_NOTICES.md',
+    'CHANGELOG.md': 'CHANGELOG.md', 'SECURITY.md': 'SECURITY.md',
+    'docs/releases.md': 'RELEASE.md', 'docs/passwords.md': 'PASSWORDS.md',
+    'docs/installation.md': 'INSTALL.md', 'docs/configuration.md': 'CONFIGURATION.md',
+    'docs/usage.md': 'USAGE.md', 'docs/troubleshooting.md': 'TROUBLESHOOTING.md',
+    'docs/maintenance.md': 'MAINTENANCE.md', 'docs/backup-and-restore.md': 'BACKUP_AND_RESTORE.md',
+    'docs/development.md': 'DEVELOPMENT.md', 'docs/release-status.md': 'RELEASE_STATUS.md',
+}
 FORBIDDEN = {'.git', '.tools', '.env', 'config', 'keys', 'node_modules', 'bin', 'obj', 'dist', 'wwwroot', 'artifacts', '__pycache__', 'test-results'}
 
 
@@ -66,6 +75,16 @@ def source_bundle(source, output, version, epoch):
                 archive.addfile(info)
 
 
+def package_documentation(source, output):
+    # Keep standalone downloaded guides usable after flattening the source docs tree.
+    for relative, filename in DOCUMENTATION.items():
+        text = (source / relative).read_text()
+        for original, packaged in DOCUMENTATION.items():
+            for reference in (original, PurePosixPath(original).name):
+                text = text.replace('../' + reference, packaged).replace(reference, packaged)
+        (output / filename).write_text(text)
+
+
 def verify(directory):
     require(directory.is_dir() and not directory.is_symlink(), 'Release directory must exist.')
     entries = {}
@@ -105,7 +124,8 @@ def build(args):
         source_name = f'grimarr-{version}-source.tar.gz'
         source_bundle(source, artifacts / source_name, version, epoch)
         print('Building exact release image:', image, flush=True)
-        subprocess.run(['docker', 'build', '--pull', '--build-arg', 'GRIMARR_VERSION=' + version, '--build-arg', 'SOURCE_REVISION=' + args.revision, '-t', image, str(source)], check=True)
+        # A cached apt upgrade layer can retain vulnerable OS packages even with --pull.
+        subprocess.run(['docker', 'build', '--pull', '--no-cache', '--build-arg', 'GRIMARR_VERSION=' + version, '--build-arg', 'SOURCE_REVISION=' + args.revision, '-t', image, str(source)], check=True)
         info = json.loads(subprocess.check_output(['docker', 'image', 'inspect', image]))[0]
         require(info['Os'] == 'linux' and info['Architecture'] == 'amd64', 'Only Linux/amd64 is verified for this release.')
         require(info['Config']['Labels']['org.opencontainers.image.revision'] == args.revision and info['Config']['Labels']['org.opencontainers.image.version'] == version, 'Image metadata does not match source.')
@@ -120,16 +140,21 @@ def build(args):
         vulnerabilities = [v for result in report.get('Results', []) for v in result.get('Vulnerabilities') or []]
         secrets = [s for result in report.get('Results', []) for s in result.get('Secrets') or []]
         counts = {level: sum(v['Severity'] == level for v in vulnerabilities) for level in ('CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'UNKNOWN')}
+        database = json.loads((cache / 'db/metadata.json').read_text())
+        scan_metadata = {'scannerVersion': '0.77.0', 'reportCreatedAt': report.get('CreatedAt'), 'databaseUpdatedAt': database['UpdatedAt'], 'databaseDownloadedAt': database['DownloadedAt'], 'fixableFindings': sum(bool(v.get('FixedVersion')) for v in vulnerabilities)}
+        print('Image scan:', json.dumps({'counts': counts, 'embeddedSecrets': len(secrets), **scan_metadata}), flush=True)
+        for finding in vulnerabilities:
+            if finding['Severity'] in ('CRITICAL', 'HIGH'):
+                print('Release-blocking finding:', json.dumps({key: finding.get(key) for key in ('VulnerabilityID', 'PkgName', 'InstalledVersion', 'FixedVersion', 'Severity')}), flush=True)
         require(not counts['CRITICAL'] and not counts['HIGH'] and not secrets, 'Critical/high vulnerability or embedded-secret release gate failed.')
         subprocess.run([*scanner, 'convert', '--format', 'cyclonedx', '--output', '/report/sbom.cdx.json', '/report/vulnerabilities.json'], check=True)
         with raw_image.open('rb') as src, (artifacts / image_name).open('xb') as raw, gzip.GzipFile(filename='', mode='wb', fileobj=raw, mtime=0, compresslevel=1) as compressed:
             shutil.copyfileobj(src, compressed)
-        for name in ('LICENSE', 'THIRD_PARTY_NOTICES.md', 'CHANGELOG.md', 'RELEASE.md', 'PASSWORDS.md'):
-            shutil.copyfile(source / name, artifacts / name)
+        package_documentation(source, artifacts)
         compose = (source / 'compose.yml').read_text().replace('    build: .\n', '').replace('${GRIMARR_IMAGE:-grimarr:local}', '${GRIMARR_IMAGE:-' + image + '}')
         (artifacts / 'compose.release.yml').write_text(compose)
         (artifacts / 'release.env.example').write_text((source / '.env.example').read_text().replace('GRIMARR_IMAGE=grimarr:local', 'GRIMARR_IMAGE=' + image))
-        manifest = {'format': 'grimarr-release-v1', **metadata, 'platform': 'linux/amd64', 'image': image, 'imageId': info['Id'], 'sourceArchive': source_name, 'imageArchive': image_name, 'scanCounts': counts, 'embeddedSecrets': len(secrets), 'uniqueCves': len({v['VulnerabilityID'] for v in vulnerabilities}), 'scanner': SCANNER, 'status': 'release-candidate' if '-' in version else 'release', 'signature': 'unsigned; SHA-256 provides integrity, not publisher authentication'}
+        manifest = {'format': 'grimarr-release-v1', **metadata, 'platform': 'linux/amd64', 'image': image, 'imageId': info['Id'], 'sourceArchive': source_name, 'imageArchive': image_name, 'scanCounts': counts, 'scanMetadata': scan_metadata, 'embeddedSecrets': len(secrets), 'uniqueCves': len({v['VulnerabilityID'] for v in vulnerabilities}), 'scanner': SCANNER, 'status': 'release-candidate' if '-' in version else 'release', 'signature': 'unsigned; SHA-256 provides integrity, not publisher authentication'}
         (artifacts / 'release.json').write_text(json.dumps(manifest, indent=2) + '\n')
         (artifacts / 'SHA256SUMS').write_text(''.join(sha(p) + '  ' + p.name + '\n' for p in sorted(artifacts.iterdir())))
         verify(artifacts)

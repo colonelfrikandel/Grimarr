@@ -1,12 +1,20 @@
 # Set or change your Grimarr password
 
-On the current server, connect by SSH and run:
+## Change it in Settings
+
+Open **Settings → Password**. Enter your current password, the new password, and its confirmation, then click **Change password**. Save any other Settings edits first. On success, all sessions are signed out; sign in using the new password. No restart is needed.
+
+An incorrect current password or mismatched confirmation leaves your password and session unchanged. Changes require an authenticated owner session and the current password; attempts are rate limited. New passwords keep the same unrestricted rules described below, including empty passwords.
+
+## Reset it from the Docker host
+
+If you forgot the current password or cannot sign in, an operator with config access can run:
 
 ```bash
-docker exec -it grimarr-alpha dotnet /app/Grimarr.dll password
+docker exec -it grimarr dotnet /app/Grimarr.dll password
 ```
 
-Enter the new password twice. Input is hidden. The change takes effect immediately; no restart is needed. Existing sessions are signed out on their next request. Sign in using the new password. For a standard repository deployment, replace `grimarr-alpha` with `grimarr`.
+Enter the new password twice. Input is hidden. The change takes effect immediately; no restart is needed. Existing sessions are signed out on their next request. Sign in using the new password. Substitute your actual container name if you use a custom deployment.
 
 There are no password length or character-composition rules. Empty, short, whitespace and Unicode passwords are accepted exactly, without trimming or normalization. Password changes require matching confirmation. The existing login request-size limit and login rate limit still apply.
 

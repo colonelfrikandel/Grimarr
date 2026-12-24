@@ -54,7 +54,7 @@ public sealed class AudiobookBay : IDisposable
             releases[i] = release = release with { SeedersKnown = false, Seeders = 0, MetadataError = "Audiobook Bay details have not been confirmed" };
             // Only fetch plausible matches, without relaxing the final ranking requirements.
             var probe = release with { MetadataError = null, Language = "en", Abridgement = book.Preferences.Abridgement, Narration = book.Preferences.Narration == "dramatized" ? "dramatized" : null, SeedersKnown = true, Seeders = book.Preferences.MinimumSeeders };
-            if (!manual && !Ranking.Rank(book, probe).Eligible) continue;
+            if (!manual && !Ranking.Rank(book, probe).Eligible && !(release.IsCollection && Ranking.ContainsWords(release.Title,book.Author))) continue;
             await gate.WaitAsync(ct);
             try
             {

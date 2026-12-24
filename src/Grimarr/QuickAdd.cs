@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.WebUtilities;
 
 namespace Grimarr;
 
-public record QuickAddInput(string? Title = null, string? Author = null, string? Source = null, string? TorrentBase64 = null, string? CatalogSelectionId = null);
+public record QuickAddInput(string? Title = null, string? Author = null, string? Source = null, string? TorrentBase64 = null, string? CatalogSelectionId = null, bool IsCollection=false);
 public record QuickAddSuggestion(string Title, string Author, string DisplayName, string Notice);
 
 public static class QuickAdd
@@ -15,8 +15,10 @@ public static class QuickAdd
         if (string.IsNullOrWhiteSpace(title) || title.Length>250 || string.IsNullOrWhiteSpace(author) || author.Length>200)
             throw new InvalidOperationException("Enter a title and author (maximum 250 and 200 characters).");
         var parsed=ReadSource(input);
-        return new Book { Title=title, Author=author, Preferences=preferences, AcquisitionMode="quick-add", Status="queued",
-            Message="Quick Add release queued for download", SelectedRelease=parsed.Release with { Title=title } };
+        var collection=input.IsCollection || Ranking.IsCollection(parsed.Name ?? "");
+        var collectionTitle=Suggest(parsed.Name).DisplayName;
+        return new Book { Title=title, Author=author, Preferences=preferences, AcquisitionMode="quick-add", Status="queued",CollectionManualReview=collection,
+            Message="Quick Add release queued for download", SelectedRelease=parsed.Release with { Title=collection ? (collectionTitle.Length>0 ? collectionTitle : author+" collection") : title,IsCollection=collection } };
     }
     public static QuickAddSuggestion Preview(QuickAddInput input) => Suggest(ReadSource(input).Name);
     private static (Release Release,string? Name) ReadSource(QuickAddInput input)

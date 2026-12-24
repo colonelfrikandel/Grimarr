@@ -26,6 +26,7 @@ export type Settings = {
   searchIntervalMinutes: number;
   automationEnabled: boolean;
   manualSelection: boolean;
+  searchCollections: boolean;
   automaticFailedDownloadRecovery: boolean;
   stallTimeoutMinutes: number;
 };
@@ -47,10 +48,18 @@ export type Book = {
   preferences: Preferences;
   selectedRelease?: { title: string };
   importedPath?: string;
+  torrentHash?: string;
+  collectionOptions?: {index:number;name:string;size:number;progress:number;priority:number}[];
+  collectionFiles?: string[];
   libraryMatches?: {id:string;title:string;author:string;sameAuthor:boolean}[];
   audiobookshelfItemId?: string;
   verifiedLibraryId?: string;
   failureReason?: string;
+  downloadHealth?: {
+    code: string; summary: string; advice: string; checkedAt: string; sampledAt?: string; stale: boolean;
+    clientState?: string; connectedSeeds?: number; knownSeeds?: number; connectedPeers?: number;
+    downloadBytesPerSecond?: number; etaSeconds?: number; availability?: number; progress?: number;
+  };
   failedReleases: { title: string; reason: string; at: string; blocked: boolean; infoHash?: string }[];
 };
 export type CatalogBook = {
@@ -68,7 +77,7 @@ export type Release = {
   selectionId?: string;
   canSelect?: boolean;
   alreadyTracked?: boolean;
-  release: { title: string; indexer: string; seeders: number; seedersKnown?: boolean; size: number };
+  release: { title: string; indexer: string; seeders: number; seedersKnown?: boolean; size: number; isCollection?:boolean };
   score: number;
   eligible: boolean;
   reasons: string[];

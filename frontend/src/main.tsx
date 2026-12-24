@@ -51,6 +51,7 @@ import LoadingIndicator from "./components/shell/LoadingIndicator";
 
 type Page = "library" | "queue" | "activity" | "settings";
 function App() {
+  const [sessionNotice,setSessionNotice]=useState("");
   const [session, setSession] = useState<boolean | null>(null),
     [page, setPage] = useState<Page>("library"),
     [books, setBooks] = useState<Book[]>([]),
@@ -78,8 +79,10 @@ function App() {
       .then(() => setSession(true))
       .catch(() => setSession(false));
     const expired = () => setSession(false);
+    const passwordChanged=()=>{setSessionNotice("Password updated. Sign in with your new password.");setSelected(null);setAdd(false);setPage("library");setSession(false);};
     window.addEventListener("grimarr-session-expired", expired);
-    return () => window.removeEventListener("grimarr-session-expired", expired);
+    window.addEventListener("grimarr-password-changed",passwordChanged);
+    return () => {window.removeEventListener("grimarr-session-expired", expired);window.removeEventListener("grimarr-password-changed",passwordChanged);};
   }, []);
   useEffect(() => {
     if (!session) return;
@@ -97,9 +100,9 @@ function App() {
         <LoadingIndicator />
       </div>
     );
-  if (!session) return <Login onLogin={() => setSession(true)} />;
+  if (!session) return <Login notice={sessionNotice} onLogin={() => {setSessionNotice("");setSession(true);}} />;
   const downloading = books.filter((b) =>
-    ["queued", "downloading", "download-failed", "import-pending", "import-failed", "scan-pending", "indexing", "library-review"].includes(b.status),
+    ["queued", "downloading", "download-failed", "import-pending", "import-failed", "scan-pending", "indexing", "library-review", "collection-review"].includes(b.status),
   );
   const visible = books
     .filter(
@@ -113,7 +116,7 @@ function App() {
             ? !b.suspended
             : filter === "available"
               ? b.status === "available"
-              : ["queued", "downloading", "download-failed", "import-pending", "import-failed", "scan-pending", "indexing", "library-review"].includes(b.status))),
+              : ["queued", "downloading", "download-failed", "import-pending", "import-failed", "scan-pending", "indexing", "library-review", "collection-review"].includes(b.status))),
     )
     .sort((a, b) =>
       sort === "author"
@@ -176,6 +179,7 @@ function App() {
                     ["connections", "Connections"],
                     ["storage", "Media Management"],
                     ["profiles", "Profiles"],
+                    ["security", "Password"],
                   ].map(([id, title]) => (
                     <PageSidebarItem
                       key={id}
@@ -418,6 +422,7 @@ function statusLabel(status: string, confirmed = true) {
         "scan-pending": "Import complete",
         indexing: "Waiting for indexing",
         "library-review": "Review existing book",
+        "collection-review": "Choose collection files",
         available: "On your shelf",
       } as Record<string, string>
     )[status] || status
@@ -465,7 +470,7 @@ function Notice({ text, close }: { text: string; close?: () => void }) {
     </div>
   );
 }
-function Login({ onLogin }: { onLogin: () => void }) {
+function Login({ onLogin,notice }: { onLogin: () => void;notice?:string }) {
   const [password, setPassword] = useState(""),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
@@ -500,6 +505,7 @@ function Login({ onLogin }: { onLogin: () => void }) {
         </div>
         <h2>Sign in to Grimarr</h2>
         <p>Sign in with your Grimarr server password.</p>
+        {notice && <p className="success-message" role="status">{notice}</p>}
         {error && <Notice text={error} />}
         <Field label="Password">
           <input
@@ -819,6 +825,7 @@ async function readQuickTorrent(file: File | null): Promise<string> {
 }
 type QuickSuggestion = { title: string; author: string; displayName: string; notice: string };
 function QuickAddForm({ automationEnabled, added }: { automationEnabled: boolean; added: (book: Book) => Promise<void> }) {
+  const [isCollection,setIsCollection]=useState(false);
   const [title, setTitle] = useState(""), [author, setAuthor] = useState(""),
     [source, setSource] = useState(""), [kind, setKind] = useState<"link" | "file">("link"),
     [file, setFile] = useState<File | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState("");
@@ -867,7 +874,7 @@ function QuickAddForm({ automationEnabled, added }: { automationEnabled: boolean
     event.preventDefault(); setBusy(true); setError("");
     try {
       const torrentBase64 = kind === "file" ? await readQuickTorrent(file) : undefined;
-      await added(await api<Book>("/books/quick-add", "POST", { title, author, source: kind === "link" ? source.trim() : undefined, torrentBase64, catalogSelectionId: selectedCatalog?.selectionId }));
+      await added(await api<Book>("/books/quick-add", "POST", { title, author, source: kind === "link" ? source.trim() : undefined, torrentBase64, catalogSelectionId: selectedCatalog?.selectionId,isCollection }));
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }}>
     <p className="muted">Already found a release? Add its info hash, magnet link, or torrent file directly.</p>
@@ -884,6 +891,7 @@ function QuickAddForm({ automationEnabled, added }: { automationEnabled: boolean
       <Field label="Book title"><input required maxLength={250} value={title} onChange={e => { titleEdited.current = true; setTitle(e.target.value); }} /></Field>
       <Field label="Author"><input required maxLength={200} value={author} onChange={e => { authorEdited.current = true; setAuthor(e.target.value); }} /></Field>
     </div>
+    <label className="check-row"><input type="checkbox" checked={isCollection} onChange={e=>setIsCollection(e.target.checked)} /><span><strong>Download from a collection</strong><small>Choose the audio files belonging to this book before downloading.</small></span></label>
     <section className="quick-catalog" aria-label="Apple Books matching">
       <h3>Find the right Apple Books edition</h3>
       <p className="helper">Optional: look up the detected or corrected title and author, then choose a cover and book details. Nothing is added until you confirm.</p>
@@ -929,8 +937,14 @@ function BookModal({
     [busy, setBusy] = useState(false),
     [prefs, setPrefs] = useState(book.preferences),
     [chosen, setChosen] = useState<string[]>([]),
+    [confirmDelete, setConfirmDelete] = useState(false),
+    [deleteFromAudiobookshelf, setDeleteFromAudiobookshelf] = useState(false),
     [searchQuery, setSearchQuery] = useState(`${book.title.split(":")[0].replace(/\s*\([^)]*\)\s*$/, "").trim()} ${book.author}`);
   const manual = settings.manualSelection && (book.status === "wanted" || book.status === "available");
+  const [fileChoices,setFileChoices]=useState<number[]>([]);
+  const [fileFilter,setFileFilter]=useState("");
+  useEffect(()=>{setFileChoices([]);setFileFilter("");},[book.torrentHash]);
+  const visibleFiles=book.collectionOptions?.filter(f=>f.name.toLowerCase().includes(fileFilter.toLowerCase()))||[];
   const act = async (path: string, method = "POST", body?: unknown) => {
     setBusy(true);
     setError("");
@@ -953,9 +967,25 @@ function BookModal({
         <span className={"badge " + book.status}>
           {book.suspended ? "Monitoring paused" : statusLabel(book.status, !!book.audiobookshelfItemId)}
         </span>
-        <p>{book.message}</p>
+        {book.message!==book.downloadHealth?.summary && <p>{book.message}</p>}
         {book.selectedRelease && <small>{book.selectedRelease.title}</small>}
       </div>
+      {(["queued","downloading","download-failed"].includes(book.status)) && <DownloadDiagnostics book={book} monitoringPaused={book.suspended||!settings.automationEnabled} busy={busy} refresh={()=>act(`/books/${book.id}/diagnostics`)} />}
+      {book.status === "collection-review" && <section className="library-review" aria-label="Collection files">
+        <h3>Choose audio files</h3>
+        <p className="helper">Select the complete audiobook, including all chapters for the edition you want. Previously selected files in this torrent are retained.</p>
+        <Field label="Filter files"><input value={fileFilter} onChange={e=>setFileFilter(e.target.value)} placeholder="Title, narrator or format" /></Field>
+        <div className="modal-actions"><button className="secondary" disabled={!fileFilter.trim()||!visibleFiles.length} onClick={()=>setFileChoices(previous=>[...new Set([...previous,...visibleFiles.map(f=>f.index)])])}>Select filtered files ({visibleFiles.length})</button><button className="secondary" disabled={!fileChoices.length} onClick={()=>setFileChoices([])}>Clear selection</button></div>
+        <div className="collection-files">
+          {visibleFiles.map(f=><label className="check-row" key={f.index}>
+            <input type="checkbox" checked={fileChoices.includes(f.index)} onChange={e=>setFileChoices(previous=>e.target.checked?[...previous,f.index]:previous.filter(i=>i!==f.index))} />
+            <span><strong>{f.name}</strong><small>{(f.size/1048576).toFixed(1)} MB{f.progress>=1?" · Downloaded":""}</small></span>
+          </label>)}
+        </div>
+        <div className="modal-actions"><button className="primary" disabled={busy||fileChoices.length===0} onClick={()=>act(`/books/${book.id}/collection-review`,"POST",{indexes:fileChoices})}>Download selected files ({fileChoices.length})</button>
+          <button className="secondary" disabled={busy} onClick={()=>act(`/books/${book.id}/collection-review`,"POST",{skip:true})}>Skip collection</button></div>
+      </section>}
+      {!!book.collectionFiles?.length && <details><summary>Selected audiobook files ({book.collectionFiles.length})</summary><ul>{book.collectionFiles.map(file=><li key={file}>{file}</li>)}</ul></details>}
       {book.status === "library-review" && <section className="library-review" aria-label="Existing Audiobookshelf matches">
         <h3>Review existing audiobooks</h3>
         <p className="helper">Downloads are held. Similar titles can be different books or recordings. Choose the existing item you want, or explicitly download another copy.</p>
@@ -995,17 +1025,15 @@ function BookModal({
             {book.acquisitionMode === "quick-add" ? "Search Prowlarr for replacement" : "Search for replacement"}
           </button>
         )}
-        {book.canRemove && (
-          <button
+        <button
             className="secondary"
             disabled={busy}
             title="Remove this entry from Grimarr"
-            onClick={() => act(`/books/${book.id}`, "DELETE")}
+            onClick={() => { setConfirmDelete(true); setDeleteFromAudiobookshelf(false); }}
           >
             <Trash2 size={16} />
-            Remove book
-          </button>
-        )}
+            Delete book
+        </button>
         <button
           className="secondary"
           disabled={busy}
@@ -1039,6 +1067,24 @@ function BookModal({
         )}
         {book.status === "available" && book.importedPath && !book.audiobookshelfItemId && <button className="secondary" disabled={busy} onClick={()=>act(`/books/${book.id}/retry`)}>Confirm Audiobookshelf indexing</button>}
       </div>
+      {confirmDelete && (
+        <section className="delete-confirmation" aria-label="Confirm book deletion">
+          <h3>Delete this book?</h3>
+          <p>Remove this entry from Grimarr and stop monitoring it. Unfinished torrents owned by Grimarr are removed from qBittorrent unless another book shares them. Download files and completed torrents are kept.</p>
+          {book.audiobookshelfItemId && book.verifiedLibraryId && (
+            <label className="check-row">
+              <input type="checkbox" checked={deleteFromAudiobookshelf} disabled={busy} onChange={(e) => setDeleteFromAudiobookshelf(e.target.checked)} />
+              <span><strong>Also delete from Audiobookshelf</strong><small>Deletes the linked audiobook and its library files, including its listening progress.</small></span>
+            </label>
+          )}
+          <div className="modal-actions">
+            <button type="button" className="secondary" disabled={busy} onClick={() => { setConfirmDelete(false); setDeleteFromAudiobookshelf(false); }}>Cancel</button>
+            <button type="button" className="delete-button" disabled={busy} onClick={() => act(`/books/${book.id}?deleteFromAudiobookshelf=${deleteFromAudiobookshelf}`, "DELETE")}>
+              <Trash2 size={16} /> {busy ? "Deleting…" : deleteFromAudiobookshelf ? "Delete from both" : "Delete from Grimarr"}
+            </button>
+          </div>
+        </section>
+      )}
       {!!book.failedReleases?.length && (
         <section>
           <h3>Failed releases</h3>
@@ -1062,6 +1108,7 @@ function BookModal({
           <Field label="Release search">
             <input value={searchQuery} maxLength={500} onChange={(e) => setSearchQuery(e.target.value)} />
           </Field>
+          {settings.searchCollections && <button className="secondary" disabled={busy} onClick={()=>setSearchQuery(book.author)}>Use author name for collection search</button>}
         </>
       )}
       <button
@@ -1103,7 +1150,7 @@ function BookModal({
                 <span
                   className={"badge " + (r.eligible ? "available" : "wanted")}
                 >
-                  {r.alreadyTracked ? "Already in library" : r.eligible ? `Eligible · ${r.score}` : manual && r.canSelect ? "Review match warnings" : "Rejected"}
+                  {r.release.isCollection ? "Collection · Select files" : r.alreadyTracked ? "Already in library" : r.eligible ? `Eligible · ${r.score}` : manual && r.canSelect ? "Review match warnings" : "Rejected"}
                 </span>
                 <small>
                   {r.release.indexer} ·{" "}
@@ -1127,6 +1174,48 @@ function BookModal({
       )}
     </Modal>
   );
+}
+function DownloadDiagnostics({book,monitoringPaused,busy,refresh}:{book:Book;monitoringPaused:boolean;busy:boolean;refresh:()=>Promise<void>}) {
+  const health=book.downloadHealth;
+  const staleMetrics=!!(health?.stale||monitoringPaused||(health?.sampledAt&&Date.now()-Date.parse(health.sampledAt)>120000));
+  const rate=(value?:number|null)=>{if(value==null)return "Unknown";if(value<1024)return `${value} B/s`;if(value<1024*1024)return `${(value/1024).toFixed(1)} KiB/s`;return `${(value/1024/1024).toFixed(1)} MiB/s`;};
+  const eta=(value?:number|null)=>{if(value==null)return "Unknown";if(value>=3600)return `${Math.floor(value/3600)}h ${Math.floor(value%3600/60)}m`;if(value>=60)return `${Math.floor(value/60)}m ${Math.floor(value%60)}s`;return `${value}s`;};
+  return <section className="download-diagnostics" aria-label="Download diagnostics">
+    <div className="diagnostics-heading"><div><div className="eyebrow">DOWNLOAD DIAGNOSTICS</div><h3>{health?.summary||"Waiting for the first client update"}</h3></div>
+      <button className="secondary small" type="button" disabled={busy||!book.torrentHash} onClick={()=>void refresh()}>Refresh diagnostics</button></div>
+    {monitoringPaused && <p className="helper">Monitoring is paused. These details will not update automatically; refreshing them does not resume a download.</p>}
+    {health && <><p>{health.advice}</p>
+      {health.stale && <p className="diagnostics-warning" role="status">A current client status could not be read. Any metrics below are from the last successful update.</p>}
+      <dl className="diagnostics-stats">
+        <div><dt>Connected seeds</dt><dd>{health.connectedSeeds??"Unknown"}</dd></div>
+        <div><dt>Seeds reported</dt><dd>{health.knownSeeds??"Unknown"}</dd></div>
+        <div><dt>Other peers</dt><dd>{health.connectedPeers??"Unknown"}</dd></div>
+        <div><dt>{staleMetrics?"Last observed speed":"Download speed"}</dt><dd>{rate(health.downloadBytesPerSecond)}</dd></div>
+        <div><dt>Estimated time</dt><dd>{staleMetrics?"Unknown":eta(health.etaSeconds)}</dd></div>
+        <div><dt>Availability</dt><dd>{health.availability==null?"Unknown":`${health.availability.toFixed(2)}×`}</dd></div>
+      </dl>
+      <p className="helper">1.0× availability means a complete set of pieces is available. Reported seeds do not guarantee reachable peers.</p>
+      {health.sampledAt && <p className="helper">Client data as of <time dateTime={health.sampledAt}>{new Date(health.sampledAt).toLocaleString()}</time>.</p>}
+      <p className="helper">Last check: <time dateTime={health.checkedAt}>{new Date(health.checkedAt).toLocaleString()}</time>.</p>
+    </>}
+    {book.status==="download-failed" && <p className="helper">This release remains failed until you explicitly retry it or choose a replacement. Refreshing diagnostics only checks its current state.</p>}
+  </section>;
+}
+function PasswordSettings() {
+  const [currentPassword,setCurrentPassword]=useState(""),[newPassword,setNewPassword]=useState(""),[confirmation,setConfirmation]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState("");
+  return <section className="settings-section" id="security" aria-label="Password management">
+    <div className="section-title"><span>04</span><div><h2>Password</h2><p>Change your sign-in password.</p></div></div>
+    <form onSubmit={async e=>{e.preventDefault();setError("");if(newPassword!==confirmation){setError("New passwords do not match. Nothing was changed.");return;}setBusy(true);try{await api("/password","POST",{currentPassword,newPassword,confirmation});setCurrentPassword("");setNewPassword("");setConfirmation("");window.dispatchEvent(new Event("grimarr-password-changed"));}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}>
+      <p className="helper">Enter your current password and the new password twice. There are no length or character rules; empty passwords are allowed. Save other Settings changes first: changing your password signs out all sessions.</p>
+      {error && <Notice text={error} />}
+      <div className="form-grid">
+        <Field label="Current password"><input type="password" autoComplete="current-password" value={currentPassword} disabled={busy} onChange={e=>setCurrentPassword(e.target.value)} /></Field>
+        <Field label="New password"><input type="password" autoComplete="new-password" value={newPassword} disabled={busy} onChange={e=>setNewPassword(e.target.value)} /></Field>
+        <Field label="Confirm new password"><input type="password" autoComplete="new-password" value={confirmation} disabled={busy} onChange={e=>setConfirmation(e.target.value)} /></Field>
+      </div>
+      <button className="primary" disabled={busy}>{busy?"Changing password…":"Change password"}</button>
+    </form>
+  </section>;
 }
 function SettingsPage({ onSaved }: { onSaved: () => Promise<void> }) {
   const [value, setValue] = useState<Settings | null>(null),
@@ -1516,6 +1605,7 @@ function SettingsPage({ onSaved }: { onSaved: () => Promise<void> }) {
               <small>On: new books wait for you to choose one or more downloads. Off: automatically download the best eligible match.</small>
             </span>
           </label>
+          <label className="automation-toggle"><input type="checkbox" checked={value.searchCollections} onChange={e=>change("searchCollections",e.target.checked)} /><span><strong>Search collections</strong><small>Search author collections when a standalone edition is unavailable and reuse collections already in qBittorrent.</small></span></label>
           <label className="automation-toggle">
             <input
               type="checkbox"
@@ -1538,6 +1628,7 @@ function SettingsPage({ onSaved }: { onSaved: () => Promise<void> }) {
           </button>
         </div>
       </form>
+      <PasswordSettings />
     </>
   );
 }

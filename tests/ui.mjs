@@ -1,5 +1,5 @@
 import { chromium } from '../frontend/node_modules/@playwright/test/index.mjs';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -71,7 +71,8 @@ try {
   await page.getByText('Added and monitored for automatic download').waitFor();
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: /The Hobbit.*Monitored/ }).click();
-  await page.getByRole('button', { name: 'Remove book', exact: true }).click();
+  await page.getByRole('button', { name: 'Delete book', exact: true }).click();
+  await page.getByRole('button', { name: 'Delete from Grimarr', exact: true }).click();
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
   await page.waitForFunction(async () => (await (await fetch('/api/books')).json()).length === 0);
   await page.reload();
@@ -251,7 +252,21 @@ try {
   await page.getByRole('button',{name:'Close dialog'}).click();libraryFixture={...libraryFixture,status:'indexing',message:'Files imported; scan requested. Waiting for confirmation.'};await page.reload();
   await page.getByRole('button',{name:/Existing fixture.*Waiting for indexing/}).click();await page.getByRole('button',{name:'Check indexing again',exact:true}).waitFor();assert.equal(await page.getByRole('link',{name:'Open Audiobookshelf',exact:true}).count(),0);
   await page.getByRole('heading',{name:'Review indexed audiobook',exact:true}).waitFor();await page.getByRole('button',{name:'Confirm this indexed audiobook',exact:true}).click();await page.getByRole('heading',{name:'Review indexed audiobook',exact:true}).waitFor({state:'hidden'});assert.deepEqual(libraryActions.at(-1),{action:'confirm-indexed',itemId:'existing-item'});
-  await page.getByRole('button',{name:'Close dialog'}).click();await page.unroute('**/api/books',libraryListRoute);await page.unroute('**/api/books/library-ui/library-review',libraryReviewRoute);
+  libraryFixture={...libraryFixture,status:'available',audiobookshelfItemId:'existing-item',verifiedLibraryId:'fixture'};
+  await page.getByRole('button',{name:'Close dialog'}).click();await page.reload();
+  await page.getByRole('button',{name:/Existing fixture.*On your shelf/}).click();
+  await page.getByRole('button',{name:'Delete book',exact:true}).click();
+  const confirmation=page.getByRole('region',{name:'Confirm book deletion'});
+  const deleteAbs=confirmation.getByRole('checkbox',{name:/Also delete from Audiobookshelf/});
+  assert(!(await deleteAbs.isChecked()));
+  await deleteAbs.check();await confirmation.getByRole('button',{name:'Delete from both'}).waitFor();
+  await page.setViewportSize({width:390,height:844});await confirmation.scrollIntoViewIfNeeded();assert(!(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)));await page.screenshot({path:'test-results/delete-book-mobile.png',fullPage:true});
+  await confirmation.getByRole('button',{name:'Cancel'}).click();
+  await page.getByRole('button',{name:'Delete book',exact:true}).click();assert(!(await deleteAbs.isChecked()));
+  let deletionUrl='';await page.route('**/api/books/library-ui?*',route=>{deletionUrl=route.request().url();assert.equal(route.request().method(),'DELETE');return route.fulfill({status:204});});
+  await deleteAbs.check();await confirmation.getByRole('button',{name:'Delete from both'}).click();await page.getByRole('dialog').waitFor({state:'hidden'});assert.equal(new URL(deletionUrl).searchParams.get('deleteFromAudiobookshelf'),'true');
+  await page.unroute('**/api/books/library-ui?*');
+  await page.unroute('**/api/books',libraryListRoute);await page.unroute('**/api/books/library-ui/library-review',libraryReviewRoute);
   console.log('PASS: Existing-library warnings show uncertain matches, explicit use/override/recheck actions, mobile layout, and indexing remains visibly unconfirmed.');
   let fixture={id:'recovery-ui',title:'Recovery fixture',author:'Test Author',cover:'',status:'download-failed',suspended:false,canRemove:false,progress:0.2,
     message:'Torrent is missing from qBittorrent.',preferences:stored.defaults,selectedRelease:{title:'Failed release'},
@@ -263,6 +278,7 @@ try {
     if(action==='clear-blocklist') fixture={...fixture,failedReleases:fixture.failedReleases.map(f=>({...f,blocked:false}))};
     if(action==='replace') fixture={...fixture,status:'wanted'};
     if(action==='retry') fixture={...fixture,status:fixture.status==='import-failed'?'import-pending':'downloading'};
+    if(action==='diagnostics') fixture={...fixture,downloadHealth:{...fixture.downloadHealth,code:'client-unavailable',summary:'Download status unavailable',stale:true,checkedAt:new Date().toISOString()}};
     return route.fulfill({json:{}});
   });
   await page.getByRole('button', { name:'Library',exact:true }).click();
@@ -291,12 +307,23 @@ try {
   await page.getByRole('button',{name:'Retry import',exact:true}).waitFor({state:'hidden'});
   console.log('PASS: Recovery settings persist; failure history, clear blocklist, retry release, replace and retry import controls work on mobile.');
   await page.getByRole('button',{name:'Close dialog'}).click();
+  fixture={...fixture,status:'downloading',message:'No connected seeds or peers',torrentHash:'a'.repeat(40),downloadHealth:{code:'no-peers',summary:'No connected seeds or peers',advice:'Check trackers in qBittorrent or wait for peers.',checkedAt:new Date().toISOString(),sampledAt:new Date().toISOString(),stale:false,connectedSeeds:0,knownSeeds:null,connectedPeers:0,downloadBytesPerSecond:0,etaSeconds:null,availability:0.5}};await page.reload();
+  await page.getByRole('button',{name:/Recovery fixture.*Downloading/}).click();const diagnostics=page.getByRole('region',{name:'Download diagnostics'});await diagnostics.getByRole('heading',{name:'No connected seeds or peers'}).waitFor();
+  await page.setViewportSize({width:1440,height:1000});await page.screenshot({path:'test-results/download-diagnostics-desktop.png',fullPage:true});
+  await page.setViewportSize({width:390,height:844});assert(!(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)));await page.screenshot({path:'test-results/download-diagnostics-mobile.png',fullPage:true});
+  await diagnostics.getByRole('button',{name:'Refresh diagnostics'}).click();await diagnostics.getByRole('heading',{name:'Download status unavailable'}).waitFor();await diagnostics.getByText('A current client status could not be read.',{exact:false}).waitFor();assert.equal(fixture.status,'downloading');
+  console.log('PASS: Download diagnostics show peer shortages, stale client metrics and a safe refresh on desktop/mobile.');
+  await page.getByRole('button',{name:'Close dialog'}).click();
   fixture={...fixture,title:'<img src=x onerror="window.grimarrXss=1">',author:'<script>window.grimarrXss=1</script>',status:'wanted'};await page.reload();
   await page.getByRole('heading',{name:fixture.title,exact:true}).waitFor();
   assert.equal(await page.locator('img[src="x"]').count(),0);assert.equal(await page.evaluate(()=>window.grimarrXss),undefined);
   console.log('PASS: Untrusted book metadata renders as text without HTML/script execution.');
-  const changed=spawnSync(process.env.DOTNET_EXE||'dotnet',[path.join(root,'src/Grimarr/bin/Debug/net10.0/Grimarr.dll'),'password','--stdin'],{env:{...process.env,GRIMARR_CONFIG:config},input:JSON.stringify({password:'',confirmation:''}),encoding:'utf8',windowsHide:true});
-  assert.equal(changed.status,0);await page.reload();await page.getByRole('button',{name:'Open my library',exact:true}).waitFor();
+  await page.getByRole('navigation').getByRole('button',{name:'Settings',exact:true}).click();const passwordForm=page.getByRole('region',{name:'Password management'});await passwordForm.waitFor();await passwordForm.scrollIntoViewIfNeeded();
+  await page.setViewportSize({width:1440,height:1100});await page.screenshot({path:'test-results/password-settings-desktop.png',fullPage:true});await page.setViewportSize({width:390,height:844});await passwordForm.scrollIntoViewIfNeeded();assert(!(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)));await page.screenshot({path:'test-results/password-settings-mobile.png',fullPage:true});
+  await passwordForm.getByLabel('Current password',{exact:true}).fill('wrong');await passwordForm.getByRole('button',{name:'Change password',exact:true}).click();await passwordForm.getByText('Current password is incorrect or has changed.',{exact:false}).waitFor();await page.getByRole('heading',{name:'Settings',exact:true}).waitFor();
+  await passwordForm.getByLabel('Current password',{exact:true}).fill('local-preview-password');await passwordForm.getByLabel('New password',{exact:true}).fill('one');await passwordForm.getByLabel('Confirm new password',{exact:true}).fill('two');await passwordForm.getByRole('button',{name:'Change password',exact:true}).click();await passwordForm.getByText('New passwords do not match.',{exact:false}).waitFor();
+  await passwordForm.getByLabel('New password',{exact:true}).fill('');await passwordForm.getByLabel('Confirm new password',{exact:true}).fill('');await passwordForm.getByRole('button',{name:'Change password',exact:true}).click();await page.getByText('Password updated. Sign in with your new password.',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Open my library',exact:true}).waitFor();
   await page.getByLabel('Password',{exact:true}).fill('');await page.getByRole('button',{name:'Open my library',exact:true}).click();
   await page.getByRole('heading',{name:'Audiobooks',exact:true}).waitFor();
   console.log('PASS: Password change signs out existing sessions and an empty password signs in through the real form without restart.');

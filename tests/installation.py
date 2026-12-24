@@ -41,6 +41,12 @@ def check(label, condition=True):
     passed.append(label); print('PASS:', label, flush=True)
 
 
+def same_books(actual, expected):
+    # Optional diagnostics are additive; every existing state field must match.
+    normalize = lambda books: [{**book, 'downloadHealth': book.get('downloadHealth')} for book in books]
+    return normalize(actual) == normalize(expected)
+
+
 def docker(*items, **kw):
     return subprocess.run(['docker', *map(str, items)], check=True, capture_output=True, text=True, **kw)
 
@@ -149,11 +155,11 @@ try:
     tool.restore(archive, root / 'upgraded')
     start(root / 'upgraded')
     upgraded = Client().ready()
-    check('Upgrade retains queued private release identity and complete public book state', upgraded.api('books') == before)
+    check('Upgrade retains queued private release identity and complete public book state', same_books(upgraded.api('books'), before))
     check('Upgrade preserves settings, decryptable service secrets and activity', upgraded.api('settings') == settings_before and upgraded.api('activity') == activity_before and all(upgraded.api('settings')['secrets'].values()))
     docker('restart', name)
     upgraded = Client().ready()
-    check('Restart preserves workflow identity without any duplicate record', upgraded.api('books') == before)
+    check('Restart preserves workflow identity without any duplicate record', same_books(upgraded.api('books'), before))
     link = root / 'upgraded/unsafe-link'
     link.symlink_to(root / 'upgraded/grimarr.db')
     try:
@@ -164,7 +170,7 @@ try:
     finally:
         link.unlink()
     upgraded = Client().ready()
-    check('Backup validation failure restarts the original app without publishing an archive', not (root / 'rejected.tar.gz').exists() and upgraded.api('books') == before)
+    check('Backup validation failure restarts the original app without publishing an archive', not (root / 'rejected.tar.gz').exists() and same_books(upgraded.api('books'), before))
     original_hash = tool.digest(archive)
     for rejected in (archive, root / 'upgraded/nested.tar.gz'):
         try:
@@ -181,12 +187,12 @@ try:
     tool.restore(root / 'after.tar.gz', root / 'restored')
     start(root / 'restored')
     restored = Client().ready()
-    check('New-version backup restores books, preferences, activity and decrypted secrets', restored.api('books') == before and restored.api('settings') == settings_before and restored.api('activity') == activity_before)
+    check('New-version backup restores books, preferences, activity and decrypted secrets', same_books(restored.api('books'), before) and restored.api('settings') == settings_before and restored.api('activity') == activity_before)
     remove()
     tool.restore(archive, root / 'rollback')
     start(root / 'rollback', args.previous_image)
     rollback = Client().ready()
-    check('Full pre-upgrade config plus matching old image supports rollback', rollback.api('books') == before and rollback.api('settings') == settings_before)
+    check('Full pre-upgrade config plus matching old image supports rollback', same_books(rollback.api('books'), before) and rollback.api('settings') == settings_before)
     remove()
 
     # These cases must exit before health can advertise a usable restored application.
