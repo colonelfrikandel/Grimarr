@@ -44,7 +44,7 @@ Set `GRIMARR_DATA_DIR` to a common parent such as `/srv/media`. Create or select
 └── audiobooks/
 ```
 
-These appear inside Grimarr as `/data/downloads` and `/data/audiobooks`. A single common `/data` mount allows hardlinks when both folders share a filesystem. The parent `/data` must also be writable: imports are staged in `/data/.grimarr-staging/` before being moved into the library.
+These appear inside Grimarr as `/data/downloads` and `/data/audiobooks`. A single common `/data` mount allows hardlinks when both folders share a filesystem. The parent `/data` must also be writable: imports are staged in `/data/.grimarr-staging/` before being moved into the library. If the library is mounted separately and the final rename crosses mount boundaries, Grimarr stages a completed copy in the library's hidden `.grimarr-staging` directory before publishing it atomically.
 
 Create all bind directories before starting Compose. Compose refuses missing paths instead of creating them as root. Their ownership must match `PUID:PGID`. With the current user's IDs and the default paths:
 

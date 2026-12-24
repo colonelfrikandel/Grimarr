@@ -117,8 +117,34 @@ public sealed class Importer
         }
         await ImportMetadata.Write(stage,book,ct,artworkClient);
         await File.WriteAllTextAsync(Path.Combine(stage,".grimarr.json"), JsonSerializer.Serialize(new { book.Id, book.TorrentHash, importedAt = DateTimeOffset.UtcNow }, Store.Json), ct);
-        Directory.CreateDirectory(Path.GetDirectoryName(final)!); Directory.Move(stage,final);
+        Directory.CreateDirectory(Path.GetDirectoryName(final)!);
+        await Publish(stage,final,settings.LibraryRoot,book.Id,ct);
         return final;
+    }
+    public static async Task Publish(string stage,string final,string libraryRoot,string bookId,CancellationToken ct)
+    {
+        try { Directory.Move(stage,final); return; }
+        catch(IOException) when(Directory.Exists(stage) && !Directory.Exists(final))
+        {
+            // Separate library bind mounts can reject a rename even on the same host filesystem.
+            // Audiobookshelf ignores dot-prefixed directories and their descendants.
+        }
+        var stagingRoot=Under(libraryRoot,Path.Combine(libraryRoot,".grimarr-staging"));
+        var localStage=Under(stagingRoot,Path.Combine(stagingRoot,bookId));NoLinks(localStage);
+        if(Directory.Exists(localStage)) { _=SafeFiles(localStage).ToList();Directory.Delete(localStage,true); }
+        Directory.CreateDirectory(localStage);
+        foreach(var file in SafeFiles(stage))
+        {
+            ct.ThrowIfCancellationRequested();
+            var target=Under(localStage,Path.Combine(localStage,Path.GetRelativePath(stage,file)));NoLinks(target);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            await using var input=File.OpenRead(file);
+            await using var output=new FileStream(target,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+            await input.CopyToAsync(output,ct);
+        }
+        ct.ThrowIfCancellationRequested();
+        NoLinks(final);Directory.Move(localStage,final);
+        _=SafeFiles(stage).ToList();Directory.Delete(stage,true);
     }
     private static IEnumerable<string> SafeFiles(string directory)
     {

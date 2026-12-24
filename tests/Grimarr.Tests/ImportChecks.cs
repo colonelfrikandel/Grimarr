@@ -46,5 +46,22 @@ static class ImportChecks
             catch(OperationCanceledException) { check("Interrupted import honors shutdown cancellation",true); }
         }
         finally { Directory.Delete(root,true); }
+
+        // Linux container installations may mount the library separately from the staging parent.
+        if(OperatingSystem.IsLinux() && Directory.Exists("/dev/shm"))
+        {
+            var transfer=Path.Combine(Path.GetTempPath(),"grimarr-transfer-"+Guid.NewGuid().ToString("N"));
+            var library=Path.Combine("/dev/shm",Path.GetFileName(transfer));
+            Directory.CreateDirectory(transfer);Directory.CreateDirectory(library);
+            try
+            {
+                var stage=Path.Combine(transfer,"staging");Directory.CreateDirectory(stage);
+                await File.WriteAllTextAsync(Path.Combine(stage,"validated.txt"),"fixture");
+                var final=Path.Combine(library,"book");
+                await Importer.Publish(stage,final,library,Guid.NewGuid().ToString("N"),CancellationToken.None);
+                check("Cross-mount publication preserves the validated contents and leaves no partial book",File.ReadAllText(Path.Combine(final,"validated.txt"))=="fixture" && !Directory.Exists(stage));
+            }
+            finally { Directory.Delete(transfer,true);Directory.Delete(library,true); }
+        }
     }
 }
